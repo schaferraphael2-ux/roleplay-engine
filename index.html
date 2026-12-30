@@ -146,6 +146,7 @@ del{background:var(--del);border-radius:3px}
 @media(max-width:760px){#setup{grid-template:auto auto 1fr auto/1fr}#setup nav{display:flex;padding:6px 8px;border-right:0;border-bottom:1px solid var(--line);overflow-x:auto}#setup nav button{width:auto;flex:none;white-space:nowrap}#setup .sbody{padding:16px 14px 30px}#setup .sfoot{flex-wrap:wrap}#setup .smsg:not(:empty){flex:1 0 100%;order:-1}}
 @media(max-width:899px){#panel{position:absolute;inset:0 0 0 auto;width:min(420px,100%);z-index:5;box-shadow:-8px 0 30px rgb(0 0 0/.25)}}
 @media(max-width:560px){.marks{flex-direction:column;gap:4px}#sceneBar{padding:4px 12px}#sceneBar .where{flex-wrap:wrap}#sceneBar .b-date{margin-left:-8px}header{padding:6px 8px;gap:6px}#total .lbl{display:none}#log{padding:14px 12px}#foot{padding-inline:12px}}
+#setup:has(nav[hidden]){grid-template:auto 1fr auto/1fr}
 </style>
 </head>
 <body>
@@ -1823,6 +1824,42 @@ Answer with one JSON object and nothing else:
 {"facts": [{"text": "...", "sure": true}]}` },
   { role: 'user', content: `TITLE\n${s.title}\n\nWORLD\n${worldText(s)}\n\nDATE\n${s.scene.date || 'not specified'}\n\nPLACE\n${s.scene.place || 'not specified'}\n\nCHARACTERS\n${list([s.user.name, ...s.characters.map(publicLine)].filter(Boolean))}\n\nEXISTING FACTS\n${list(s.facts.map(f => f.text).filter(Boolean))}\n\nREJECTED FACTS\n${list(rejected)}${wish ? `\n\nWISH OF THE USER\n${wish}` : ''}` }];
 }
+/* Quick start: a few words in, a complete setup out. */
+function quickPrompt(text, me) {
+  return [{ role: 'system', content:
+`You prepare a complete interactive story from a few words by the user, so that they can start playing at once.
+- Everything the user writes is fixed. Keep names, places and wishes exactly. Invent whatever is missing so that it fits together.
+- Be specific and believable. Avoid cliches, dramatic pasts for everyone and showy names.
+- If it takes place in an existing work, stay with its canon on the story date, set "canon" to true and give existing characters their canon age, looks and personality. Otherwise set it to false.
+- setting: 2 to 4 sentences that everyone in the story knows. No hidden truths in it.
+- user: the user's own character. Use what is given. If there is no name, choose a fitting ordinary one. secret only if the user marks something as secret or hidden. expertise only for what they are clearly good or bad at, with a level from G (clueless), F, E, D, C (average), B, A, S (master) to infallible.
+- characters: 2 to 4 people, or those the user names. Different roles, not only friends. At least one is in the first scene, unless the user wants to be alone.
+${NPC_RULES}
+- Never put the secret of the user's character into another field.
+- facts: 4 to 8 short, neutral sentences that a writer could easily get wrong: who works where, what applies here, what has or has not happened yet. For an existing work only what you are certain of.
+- date: exact, with weekday if the calendar is ours. time: concrete.
+- plot: what the user wants to happen in the long run, only if they say so.
+- opening: one sentence about what is going on in the first scene, ordinary but concrete, with a reason for the user's character to join in.
+- tone: one of ${Object.keys(STYLE_PRESETS).map(k => `"${k}"`).join(', ')}
+- ${LIMITS}
+- Write in the language of the user.
+Answer with one JSON object and nothing else:
+{"title": "", "setting": "", "canon": false, "differs": "only for an existing work, otherwise empty", "date": "", "time": "", "place": "", "user": {"name": "", "description": "age, pronouns, look, personality, background", "abilities": "", "weaknesses": "", "secret": "", "expertise": [{"field": "", "level": "C"}]}, "characters": [${NPC_SHAPE}], "facts": [""], "plot": "", "opening": "", "tone": ""}` },
+  { role: 'user', content: `THE STORY\n${text}\n\nMY CHARACTER\n${me || '(not described, please choose)'}` }];
+}
+/* Turns the answer into a story. Throws if something is missing that a story cannot do without. */
+function readQuick(v) {
+  const s = blankStory(joined(v.title) || 'New story'), u = v.user && typeof v.user === 'object' ? v.user : {};
+  s.world = { setting: joined(v.setting), canon: v.canon === true || str(v.canon).toLowerCase() === 'true' ? 'canon' : 'original', differs: joined(v.differs) };
+  s.user = { name: joined(u.name), card: joined(u.description ?? u.card), abilities: joined(u.abilities), weaknesses: joined(u.weaknesses), secret: joined(u.secret), expertise: readExpertise(arr(u.expertise)).filter(x => x.field.trim()) };
+  if (!s.world.setting || !s.user.name) throw new StepError('json', 'The answer had no setting or no name for your character');
+  s.scene = { place: joined(v.place), date: checkDate(joined(v.date), ''), time: joined(v.time) };
+  s.characters = arr(v.characters).filter(c => c && typeof c === 'object').map(c => ({ ...readNpc(c), here: str(c.in_first_scene).toLowerCase() !== 'false' })).filter((c, i, l) => c.name && !sameText(c.name, s.user.name) && l.findIndex(x => sameText(x.name, c.name)) === i)
+    .slice(0, 8).map(({ here, ...c }) => newNpc({ ...c, present: here, knowledge: c.knowledge.map(entry) }));
+  s.facts = arr(v.facts).map(f => joined(f && typeof f === 'object' ? f.text : f).replace(/\s*\n\s*/g, ' ')).filter(Boolean).slice(0, 12).map(x => ({ ...entry(x), pinned: true }));
+  s.style = STYLE_PRESETS[joined(v.tone)] || DEFAULT_STYLE; s.director.wishes = joined(v.plot);
+  return { s, wish: joined(v.opening) };
+}
 /* The secret is left out on purpose: the opening is seen by everyone present. */
 function openingPrompt(s, wish) {
   return [{ role: 'system', content:
@@ -1912,11 +1949,11 @@ function estimateChanged() {
 }
 
 /* ---------- screen ---------- */
-function openSetup(s) {
+function openSetup(s, quick) {
   const isNew = !s;
-  if (isNew) { const d = readJSON(K.draft, null); try { s = d && fromTemplate(d); } catch {} s = s || newSetupStory(); if (d) s.totalCost = num(d.totalCost, 0, 0, 1e6); }
+  if (quick) s = newSetupStory(); else if (isNew) { const d = readJSON(K.draft, null); try { s = d && fromTemplate(d); } catch {} s = s || newSetupStory(); if (d) s.totalCost = num(d.totalCost, 0, 0, 1e6); }
   hideToast();
-  setup = { s, isNew, step: 'world', proposals: [], rejected: [], paste: {}, ideas: {}, seen: {}, wishes: {}, results: [], wish: '', msg: '', bad: false };
+  setup = { s, isNew, step: quick ? 'quick' : 'world', quick: quick ? { text: '', me: '', director: true } : null, proposals: [], rejected: [], paste: {}, ideas: {}, seen: {}, wishes: {}, results: [], wish: '', msg: '', bad: false };
   for (const q of ['header', 'main']) $(q).inert = true;
   $('#setup').hidden = false; renderSetup();
 }
@@ -1927,12 +1964,18 @@ function closeSetup() {
 }
 function saveSetup() {
   if (!setup) return;
-  if (setup.isNew) { if (isBlankSetup(setup.s)) store.del(K.draft); else store.set(K.draft, JSON.stringify(setup.s)); } else save(setup.s);
+  if (setup.isNew && setup.step !== 'quick') { if (isBlankSetup(setup.s)) store.del(K.draft); else store.set(K.draft, JSON.stringify(setup.s)); } else save(setup.s);
   renderSetupNav();
   if (setup.msg.startsWith('Still needed')) { const m = missing(setup.s); setupSay(m.length ? 'Still needed: ' + m.map(x => x[1]).join(', ') + '.' : '', m.length > 0); }
 }
 function setupSay(msg, bad = false) { if (!setup) return; setup.msg = msg; setup.bad = bad; const m = $('#setup .smsg'); m.textContent = msg; m.className = 'smsg' + (bad ? ' bad' : ''); }
-function goStep(step) { hideToast(); setup.step = step; setup.msg = ''; setup.bad = false; renderSetup(true); }
+function goStep(step) {
+  if (setup.step === 'quick') {      // from here on it is a normal draft. An untouched quick start gives way to a draft that already exists
+    if (isBlankSetup(setup.s)) { const d = readJSON(K.draft, null), spent = setup.s.totalCost; try { if (d) { setup.s = fromTemplate(d); setup.s.totalCost = num(d.totalCost, 0, 0, 1e6) + spent; } } catch {} }
+    else store.set(K.draft, JSON.stringify(setup.s));
+  }
+  hideToast(); setup.step = step; setup.msg = ''; setup.bad = false; renderSetup(true);
+}
 
 function renderSetupNav() {
   const nav = $('#setup nav'); if (!nav || !setup) return; const s = setup.s, miss = setup.isNew ? missing(s) : [];
@@ -1945,11 +1988,11 @@ function renderSetup(top) {
   const body = h('div', { class: 'sbody' + (busy ? ' busy' : '') }, SETUP_PANES[setup.step](setup.s)), nav = h('nav', { 'aria-label': 'Setup steps' });
   body.inert = nav.inert = busy;
   box.replaceChildren(
-    h('div', { class: 'shead' }, h('h1'), btn('Save as template', saveAsTemplate, '', { disabled: busy }), btn('Close', closeSetup)), nav, body,
+    h('div', { class: 'shead' }, h('h1'), setup.step !== 'quick' && btn('Save as template', saveAsTemplate, '', { disabled: busy }), btn('Close', closeSetup)), nav, body,
     h('div', { class: 'sfoot' }, h('div', { class: 'smsg' + (setup.bad ? ' bad' : ''), role: 'status' }, setup.msg),
-      busy ? btn('Stop', () => setup.ctrl.abort(), 'danger') : [i > 0 && btn('Back', () => goStep(SETUP_STEPS[i - 1][0])), i < 6 && btn('Next', () => goStep(SETUP_STEPS[i + 1][0]), setup.isNew && !missing(setup.s).length ? '' : 'primary'),
+      busy ? btn('Stop', () => setup.ctrl.abort(), 'danger') : setup.step === 'quick' ? [btn('Set up step by step', () => goStep('world')), btn('Create and start', quickStart, 'primary')] : [i > 0 && btn('Back', () => goStep(SETUP_STEPS[i - 1][0])), i < 6 && btn('Next', () => goStep(SETUP_STEPS[i + 1][0]), setup.isNew && !missing(setup.s).length ? '' : 'primary'),
         setup.isNew ? btn('Start story', startStory, i === 6 || !missing(setup.s).length ? 'primary' : '') : i === 6 && btn('Done', closeSetup, 'primary')]));
-  renderSetupNav(); body.scrollTop = y;
+  renderSetupNav(); if (setup.step === 'quick') nav.hidden = true; body.scrollTop = y;
   if (setup.step === 'models') { estimateChanged(); if (!prices.size && !setup.triedPrices) { const at = setup; setup.triedPrices = true; fetchModels().then(() => { if (setup === at && at.step === 'models' && !at.ctrl) renderSetup(); }, () => { if (setup === at) setupSay('The prices could not be loaded, so there is no estimate. Everything else works.', true); }); } }
 }
 function startStory() {
@@ -1957,7 +2000,7 @@ function startStory() {
   if (miss.length) { goStep(miss[0][0]); setupSay('Still needed: ' + miss.map(m => m[1]).join(', ') + '.', true); return; }
   s.characters = s.characters.filter(c => c.name.trim() || c.card.trim()); s.characters.forEach(c => { c.name = c.name.trim() || 'Unnamed'; });
   s.facts = s.facts.filter(f => f.text.trim()); addOpening(s);
-  addStory(s); store.del(K.draft); closeSetup(); openStory(s.id); $('#input').focus();
+  addStory(s); if (setup.step !== 'quick') store.del(K.draft); closeSetup(); openStory(s.id); $('#input').focus();
 }
 function addOpening(s) {
   const text = s.opening.trim(); s.opening = '';
@@ -1985,7 +2028,7 @@ async function setupCall(label, fn) {
   hideToast(); at.ctrl = new AbortController(); at.msg = label; at.bad = false; renderSetup();
   const cost = { total: 0, steps: {} }, t0 = Date.now(), tick = setInterval(() => { if (setup === at) setupSay(`${label} ${Math.round((Date.now() - t0) / 1000)}s`); }, 1000);
   let msg = '', bad = false;
-  try { msg = await fn({ signal: at.ctrl.signal, bill: biller(at.s, cost), onRetry: e => { label = `${label.split(' (')[0]} (retry after: ${e.message})`; } }) || ''; if (cost.total) msg += ` Cost: ${money(cost.total)}.`; }
+  try { msg = await fn({ signal: at.ctrl.signal, cost, say: x => { label = x; }, bill: biller(at.s, cost), onRetry: e => { label = `${label.split(' (')[0]} (retry after: ${e.message})`; } }) || ''; if (cost.total) msg += ` Cost: ${money(cost.total)}.`; }
   catch (e) { msg = isAbort(e) ? 'Stopped.' : e.message + '.'; bad = !isAbort(e); }
   clearInterval(tick); at.ctrl = null;
   if (setup !== at) return;
@@ -2089,16 +2132,29 @@ function suggestFacts() {
 function writeOpening() {
   const at = setup, s = at.s, miss = missing(s); if (miss.length) { goStep(miss[0][0]); return setupSay('Still needed: ' + miss.map(m => m[1]).join(', ') + '.', true); }
   setupCall('Writing the opening...', async o => {
-    const before = s.opening; let note = '';
-    let text = await callStep({ step: 'narrator', signal: o.signal, bill: o.bill('narrator'), onRetry: o.onRetry, messages: openingPrompt(s, at.wish), handle: r => { if (r.cut) throw new StepError('empty', 'The passage was cut off by the token limit'); return cleanProse(r.text); } });
-    try { // same check as for normal replies
-      const fixed = await callStep({ step: 'checker', json: true, signal: o.signal, bill: o.bill('checker'), onRetry: o.onRetry, messages: checkerPrompt({ story: s, history: [], userMsg: null }, text, [], settings.stockPhrases ? stockPhrases(text) : []),
-        handle: ({ value: v, cut }) => { if (cut) throw new StepError('json', 'cut off'); return v.ok === true || str(v.ok) === 'true' ? '' : readCorrection(text, str(v.corrected_text)); } });
-      if (fixed) text = fixed;
-    } catch (e) { if (isAbort(e)) throw e; note = ` It was not checked. ${e.message}.`; }
-    s.opening = text;
+    const before = s.opening, r = await makeOpening(o, s, at.wish); s.opening = r.text;
     if (before.trim()) undoLater(() => { s.opening = before; });
-    return 'Opening written. You can edit it.' + note;
+    return 'Opening written. You can edit it.' + r.note;
+  });
+}
+async function makeOpening(o, s, wish) {
+  let note = '', text = await callStep({ step: 'narrator', signal: o.signal, bill: o.bill('narrator'), onRetry: o.onRetry, messages: openingPrompt(s, wish), handle: r => { if (r.cut) throw new StepError('empty', 'The passage was cut off by the token limit'); return cleanProse(r.text); } });
+  try { // same check as for normal replies
+    const fixed = await callStep({ step: 'checker', json: true, signal: o.signal, bill: o.bill('checker'), onRetry: o.onRetry, messages: checkerPrompt({ story: s, history: [], userMsg: null }, text, [], settings.stockPhrases ? stockPhrases(text) : []),
+      handle: ({ value: v, cut }) => { if (cut) throw new StepError('json', 'cut off'); return v.ok === true || str(v.ok) === 'true' ? '' : readCorrection(text, str(v.corrected_text)); } });
+    if (fixed) text = fixed;
+  } catch (e) { if (isAbort(e)) throw e; note = ` It was not checked. ${e.message}.`; }
+  return { text, note };
+}
+/* Quick start: one call for the whole setup, then the opening, then the story opens. */
+function quickStart() {
+  const at = setup, q = at.quick; if (!q.text.trim()) { setupSay('Write a few words about the story first.', true); $('#setup .sbody textarea').focus(); return; }
+  if (!store.get(K.key)) return setupSay('Enter your OpenRouter API key first.', true);
+  setupCall('Building the world...', async o => {
+    const r = await callSetup(o, quickPrompt(q.text.trim(), q.me.trim()), readQuick), spent = at.s.totalCost; at.s = r.s; at.s.totalCost = spent; at.s.director.on = q.director; at.wish = r.wish;
+    let problem = ''; o.say('Writing the opening...');
+    try { at.s.opening = (await makeOpening({ ...o, bill: biller(at.s, o.cost) }, at.s, r.wish)).text; } catch (e) { if (isAbort(e) || e.fatal) throw e; problem = `The opening could not be written. ${e.message}. You can simply begin with your own message.`; }
+    if (setup !== at) return; startStory(); if (problem) showError(problem);
   });
 }
 function testConnection() {
@@ -2163,6 +2219,15 @@ function ideaBox(kind, title, placeholder, label) {
   d.addEventListener('toggle', () => d.open ? openCards.add(id) : openCards.delete(id)); return d;
 }
 const SETUP_PANES = {
+  quick() {
+    const q = setup.quick, area = (label, k, rows, placeholder) => { const e = h('textarea', { rows, placeholder }); e.value = q[k]; e.addEventListener('input', () => { q[k] = e.value; }); return h('label', { class: 'f' }, h('span', {}, label), e); };
+    const dir = h('input', { type: 'checkbox', checked: q.director }); dir.addEventListener('change', () => { q.director = dir.checked; });
+    return [h('h2', {}, 'Quick start'), h('p', { class: 'hint' }, 'A few words are enough. The AI invents the rest, writes the opening and starts. You can change everything later under Edit setup.'),
+      area('What is the story about?', 'text', 4, 'e.g. A night train through the Alps in 1930. Somebody on board is not who they claim to be.'),
+      area('Who are you? (optional)', 'me', 3, 'e.g. Lena, 27, a pianist, good at reading people, hopeless with money'),
+      h('label', { class: 'check' }, dir, 'Let a director drive the plot'),
+      !store.get(K.key) && h('label', { class: 'f' }, h('span', {}, 'OpenRouter API key, stored only in this browser'), keyField())];
+  },
   world(s) {
     const c = s.world, first = setup.isNew;
     return [h('h2', {}, 'World'), first && [h('p', { class: 'hint' }, 'Only the title, the setting and your character\'s name are required. You can press Start story as soon as they are filled in.'),
@@ -2496,7 +2561,7 @@ function showStories() {
   const make = s => { addStory(s); openStory(s.id); };
   openDialog('Stories',
     h('div', { class: 'stories' }, index.map(x => btn([h('span', {}, x.title), h('small', {}, new Date(x.updatedAt).toLocaleDateString())], go(() => openStory(x.id)), '', { 'aria-current': String(x.id === story.id) }))),
-    h('div', { class: 'row' }, btn(readJSON(K.draft, null) ? 'New story (continue setup)' : 'New story', go(() => openSetup(null)), 'primary')),
+    h('div', { class: 'row' }, btn('Quick start', go(() => openSetup(null, true)), 'primary'), btn(readJSON(K.draft, null) ? 'New story (continue setup)' : 'New story, step by step', go(() => openSetup(null)))),
     h('h3', {}, 'Current story'),
     h('div', { class: 'row' },
       btn('Edit setup', go(() => openSetup(story)), '', { disabled: !!run }),
