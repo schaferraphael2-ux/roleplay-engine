@@ -108,7 +108,7 @@ details.card>div{padding:2px 14px 14px}
 dialog{border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--ink);width:min(640px,94vw);max-height:88dvh;padding:20px;overflow-y:auto}
 dialog::backdrop{background:rgb(8 14 12/.5)}
 dialog h2{margin:0 0 12px;font-size:1.2rem}
-dialog h3{font-size:.95rem;margin:18px 0 6px}
+dialog h3 .n{font-weight:400;color:var(--dim)}dialog h3{font-size:.95rem;margin:18px 0 6px}
 dialog .prose{font:1.05rem/1.6 var(--prose);white-space:pre-wrap;background:var(--bg);border-radius:8px;padding:12px 14px}
 dialog .end{display:flex;gap:8px;justify-content:flex-end;margin-top:18px}
 .tbl{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{text-align:right;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap}th{color:var(--dim);font-weight:400;font-size:.86rem}th:first-child,td:first-child{text-align:left}tr.cut td{background:var(--warn-bg);color:var(--warn)}
@@ -274,7 +274,7 @@ function defaultSettings() {
   for (const [k, v] of Object.entries(STEP_INFO))
     steps[k] = { model: DEFAULT_MODEL, temperature: v.temperature, effort: v.effort || 'low' };
   return { v: 2, steps, timeoutSec: 90, maxTokens: 8000, maxWords: 120, historySize: 12, summaryEvery: 20,
-    jsonMode: true, fixDashes: true, autoSave: true, stockPhrases: true, sceneCheck: true, takeTurns: true, showFirst: true, fairFast: true, slimChecker: true, docChars: 6000, maxPresent: 5, maxReact: 2, theme: 'auto', panelOpen: true, tab: 'scene' };
+    jsonMode: true, fixDashes: true, autoSave: true, stockPhrases: true, sceneCheck: true, takeTurns: true, showFirst: true, fairFast: true, slimChecker: true, docChars: 6000, maxPresent: 5, maxReact: 2, theme: 'auto', scenarioSort: 'name', panelOpen: true, tab: 'scene' };
 }
 function blankStory(title = 'New story') {
   return { v: 1, id: uid(), title, updatedAt: Date.now(), world: { setting: '', canon: 'canon', differs: '' },
@@ -338,6 +338,7 @@ function normSettings(o) {
   out.summaryEvery = num(o.summaryEvery, 20, 6, 200);
   for (const k of ['jsonMode', 'fixDashes', 'autoSave', 'stockPhrases', 'sceneCheck', 'takeTurns', 'showFirst', 'fairFast', 'slimChecker', 'panelOpen']) if (typeof o[k] === 'boolean') out[k] = o[k];
   if (['auto', 'light', 'dark'].includes(o.theme)) out.theme = o.theme;
+  if (o.scenarioSort === 'new') out.scenarioSort = 'new';
   if (['scene', 'facts', 'characters', 'settings'].includes(o.tab)) out.tab = o.tab;
   return out;
 }
@@ -385,8 +386,9 @@ function normStory(o) {
 
 let settings = normSettings(readJSON(K.settings, null));
 let index = arr(readJSON(K.index, [])).filter(x => x && x.id);
-/* Saved setups. A template is a story without messages. */
-let templates = arr(readJSON(K.templates, [])).flatMap(t => { try { return [{ id: str(t.id) || uid(), name: str(t.name), setup: normStory(t.setup) }]; } catch { return []; } });
+/* Scenarios, called templates in the data: saved setups, each a story without messages, sorted into folders. at = last change. */
+const readScenario = t => ({ id: str(t.id) || uid(), name: str(t.name) || 'Scenario', folder: str(t.folder).trim(), at: num(t.at, 0, 0, 1e15), setup: normStory(t.setup) });
+let templates = arr(readJSON(K.templates, [])).flatMap(t => { try { return [readScenario(t)]; } catch { return []; } });
 const saveTemplates = () => { cloudSoon(); return store.set(K.templates, JSON.stringify(templates)); };
 let story;                       // the open story
 const cache = new Map();         // id -> story object, so background work and the UI share one object
@@ -433,15 +435,18 @@ function exportText(list, templates = [], all = false) {
 /* Reads a save or an exported story. Nothing is changed yet. */
 function readSave(text) {
   const o = JSON.parse(text);
-  const tpl = arr(o?.templates).filter(t => t?.setup).map(t => ({ id: uid(), name: str(t.name) || 'Template', setup: normStory(t.setup) }));
+  const tpl = arr(o?.templates).filter(t => t?.setup).map(readScenario);
   const stories = (Array.isArray(o?.stories) ? o.stories : [o]).map(normStory);
   if (!stories.length && !tpl.length) throw new Error('The file contains no stories.');
   return { stories, templates: tpl, settings: o.settings && typeof o.settings === 'object' ? o.settings : null };
 }
 /* choice: story id -> 'save' (replace mine), 'mine' or 'both'. Returns the stories that were taken over and a way back. */
 function applySave(d, choice = {}, withSettings = false) {
-  const old = [], added = [], out = [], had = settings;
-  for (const t of d.templates) if (!templates.some(x => x.name === t.name)) templates.push(t);
+  const old = [], added = [], out = [], had = settings, hadT = templates; let scenarios = 0;
+  for (const t of d.templates) {      // the same scenario is updated if the save is newer
+    const mine = templates.find(x => x.id === t.id);
+    if (mine ? t.at > mine.at : !templates.some(x => x.name === t.name)) { templates = mine ? templates.map(x => x === mine ? t : x) : [...templates, t]; scenarios++; }
+  }
   if (d.templates.length) saveTemplates();
   for (const s of d.stories) {
     if (!index.some(x => x.id === s.id)) { addStory(s); added.push(s.id); out.push(s); continue; }
@@ -452,7 +457,7 @@ function applySave(d, choice = {}, withSettings = false) {
   if (withSettings && d.settings) { settings = normSettings({ ...d.settings, tab: settings.tab, panelOpen: settings.panelOpen }); saveSettings(); }
   // The example story of a fresh file is in the way as soon as real stories are there.
   if (out.length) for (const x of [...index]) { const s = loadStory(x.id); if (s?.fresh && s.fresh === s.updatedAt && !out.includes(s)) removeStory(x.id); }
-  return { out, undo() { for (const s of old) if (s) { cache.set(s.id, s); writeStory(s); } for (const id of added) removeStory(id); settings = had; saveSettings(); if (!index.length) addStory(starterStory()); } };
+  return { out, scenarios, undo() { templates = hadT; saveTemplates(); for (const s of old) if (s) { cache.set(s.id, s); writeStory(s); } for (const id of added) removeStory(id); settings = had; saveSettings(); if (!index.length) addStory(starterStory()); } };
 }
 function removeStory(id) { clearTimeout(saveTimers.get(id)); saveTimers.delete(id); store.del(K.story(id)); cache.delete(id); index = index.filter(x => x.id !== id); saveIndex(); }
 
@@ -1916,7 +1921,7 @@ function toTemplate(s) {
   return t;
 }
 function fromTemplate(t) {
-  const s = normStory(JSON.parse(JSON.stringify(t))); s.title = t.title; s.user.name = t.user.name; s.id = uid(); return s;
+  const s = normStory(JSON.parse(JSON.stringify(t))); s.title = t.title; s.user.name = t.user.name; s.id = uid(); s.updatedAt = Date.now(); return s;
 }
 /* Which required fields are missing: [step, text] */
 const missing = s => [!s.title.trim() && ['world', 'a title'], !s.world.setting.trim() && ['world', 'a setting'], !s.user.name.trim() && ['me', 'a name for your character']].filter(Boolean);
@@ -1960,22 +1965,26 @@ function estimateChanged() {
 }
 
 /* ---------- screen ---------- */
-function openSetup(s, quick) {
+function openSetup(s, quick, scn) {      // scn: a scenario that is edited. Changes go straight into it
   const isNew = !s;
-  if (quick) s = newSetupStory(); else if (isNew) { const d = readJSON(K.draft, null); try { s = d && fromTemplate(d); } catch {} s = s || newSetupStory(); if (d) s.totalCost = num(d.totalCost, 0, 0, 1e6); }
+  if (quick) s = newSetupStory(); else if (scn) s = fromTemplate(scn.setup); else if (isNew) { const d = readJSON(K.draft, null); try { s = d && fromTemplate(d); } catch {} s = s || newSetupStory(); if (d) s.totalCost = num(d.totalCost, 0, 0, 1e6); }
   hideToast();
-  setup = { s, isNew, step: quick ? 'quick' : 'world', quick: quick ? { text: '', me: '', director: true } : null, proposals: [], rejected: [], paste: {}, ideas: {}, seen: {}, wishes: {}, results: [], wish: '', msg: '', bad: false };
+  setup = { s, isNew, scn, step: quick ? 'quick' : 'world', quick: quick ? { text: '', me: '', director: true } : null, proposals: [], rejected: [], paste: {}, ideas: {}, seen: {}, wishes: {}, results: [], wish: '', msg: '', bad: false };
   for (const q of ['header', 'main']) $(q).inert = true;
   $('#setup').hidden = false; renderSetup();
 }
 function closeSetup() {
+  if (setup?.scn && isBlankSetup(setup.s)) { templates = templates.filter(t => t !== setup.scn); saveTemplates(); }      // a new scenario that was left empty
   setup?.ctrl?.abort(); setup = null; $('#setup').hidden = true; $('#setup').replaceChildren(); hideToast();
   for (const q of ['header', 'main']) $(q).inert = false;
   nodes = new Map(); renderAll(); renderPane();
 }
 function saveSetup() {
   if (!setup) return;
-  if (setup.isNew && setup.step !== 'quick') { if (isBlankSetup(setup.s)) store.del(K.draft); else store.set(K.draft, JSON.stringify(setup.s)); } else save(setup.s);
+  if (setup.scn) {
+    const t = setup.scn; if (t.name === NEW_SCENARIO && setup.s.title.trim()) t.unnamed = true; if (t.unnamed) t.name = setup.s.title.trim() || NEW_SCENARIO;      // a new one follows its title
+    t.setup = toTemplate(setup.s); t.at = Date.now(); if (!saveTemplates()) showError('The browser storage is full, so the scenario is not saved.');
+  } else if (setup.isNew && setup.step !== 'quick') { if (isBlankSetup(setup.s)) store.del(K.draft); else store.set(K.draft, JSON.stringify(setup.s)); } else save(setup.s);
   renderSetupNav();
   if (setup.msg.startsWith('Still needed')) { const m = missing(setup.s); setupSay(m.length ? 'Still needed: ' + m.map(x => x[1]).join(', ') + '.' : '', m.length > 0); }
 }
@@ -1992,17 +2001,17 @@ function renderSetupNav() {
   const nav = $('#setup nav'); if (!nav || !setup) return; const s = setup.s, miss = setup.isNew ? missing(s) : [];
   const info = { npcs: s.characters.length || '', facts: s.facts.length || '', opening: s.opening.trim() ? 'ready' : '' };
   nav.replaceChildren(...SETUP_STEPS.map(([id, label], i) => btn([`${i + 1}. ${label}`, miss.some(m => m[0] === id) ? h('small', { class: 'need' }, 'required') : h('small', {}, String(info[id] ?? ''))], () => goStep(id), '', { 'aria-current': setup.step === id ? 'step' : null })));
-  $('#setup h1').textContent = setup.isNew ? 'New story' + (s.title ? ': ' + s.title : '') : 'Setup: ' + s.title;
+  $('#setup h1').textContent = setup.scn ? 'Scenario: ' + setup.scn.name : setup.isNew ? 'New story' + (s.title ? ': ' + s.title : '') : 'Setup: ' + s.title;
 }
 function renderSetup(top) {
   const box = $('#setup'), old = box.querySelector('.sbody'), y = top || !old ? 0 : old.scrollTop, i = SETUP_STEPS.findIndex(x => x[0] === setup.step), busy = !!setup.ctrl;
   const body = h('div', { class: 'sbody' + (busy ? ' busy' : '') }, SETUP_PANES[setup.step](setup.s)), nav = h('nav', { 'aria-label': 'Setup steps' });
   body.inert = nav.inert = busy;
   box.replaceChildren(
-    h('div', { class: 'shead' }, h('h1'), setup.step !== 'quick' && btn('Save as template', saveAsTemplate, '', { disabled: busy }), btn('Close', closeSetup)), nav, body,
+    h('div', { class: 'shead' }, h('h1'), setup.step !== 'quick' && !setup.scn && btn('Save as scenario', saveAsTemplate, '', { disabled: busy }), btn('Close', closeSetup)), nav, body,
     h('div', { class: 'sfoot' }, h('div', { class: 'smsg' + (setup.bad ? ' bad' : ''), role: 'status' }, setup.msg),
       busy ? btn('Stop', () => setup.ctrl.abort(), 'danger') : setup.step === 'quick' ? [btn('Set up step by step', () => goStep('world')), btn('Create and start', quickStart, 'primary')] : [i > 0 && btn('Back', () => goStep(SETUP_STEPS[i - 1][0])), i < 6 && btn('Next', () => goStep(SETUP_STEPS[i + 1][0]), setup.isNew && !missing(setup.s).length ? '' : 'primary'),
-        setup.isNew ? btn('Start story', startStory, i === 6 || !missing(setup.s).length ? 'primary' : '') : i === 6 && btn('Done', closeSetup, 'primary')]));
+        setup.scn && btn('Done', () => { closeSetup(); showScenarios(); }), setup.isNew ? btn('Start story', startStory, i === 6 || !missing(setup.s).length ? 'primary' : '') : i === 6 && btn('Done', closeSetup, 'primary')]));
   renderSetupNav(); if (setup.step === 'quick') nav.hidden = true; body.scrollTop = y;
   if (setup.step === 'models') { estimateChanged(); if (!prices.size && !setup.triedPrices) { const at = setup; setup.triedPrices = true; fetchModels().then(() => { if (setup === at && at.step === 'models' && !at.ctrl) renderSetup(); }, () => { if (setup === at) setupSay('The prices could not be loaded, so there is no estimate. Everything else works.', true); }); } }
 }
@@ -2011,19 +2020,51 @@ function startStory() {
   if (miss.length) { goStep(miss[0][0]); setupSay('Still needed: ' + miss.map(m => m[1]).join(', ') + '.', true); return; }
   s.characters = s.characters.filter(c => c.name.trim() || c.card.trim()); s.characters.forEach(c => { c.name = c.name.trim() || 'Unnamed'; });
   s.facts = s.facts.filter(f => f.text.trim()); addOpening(s);
-  addStory(s); if (setup.step !== 'quick') store.del(K.draft); closeSetup(); openStory(s.id); $('#input').focus();
+  addStory(s); if (setup.step !== 'quick' && !setup.scn) store.del(K.draft); closeSetup(); openStory(s.id); $('#input').focus();
 }
 function addOpening(s) {
   const text = s.opening.trim(); s.opening = '';
   if (text) s.messages.unshift({ id: uid(), role: 'story', text, at: { ...s.scene }, witnesses: present(s).map(c => c.id), cost: null });
 }
 async function saveAsTemplate() {
-  const at = setup, name = await ask('Name of the template', 'Save', at.s.title || 'My setup'); if (!name || setup !== at) return;
-  const old = templates.find(t => t.name === name);
-  if (old && !await ask(`Replace the template "${name}"?`, 'Replace')) return;
-  const t = { id: old?.id || uid(), name, setup: toTemplate(at.s) };
-  templates = old ? templates.map(x => x === old ? t : x) : [...templates, t];
-  const ok = saveTemplates(); if (setup === at) { if (at.isNew && at.step === 'world') renderSetup(); setupSay(ok ? `Template "${name}" saved.` : 'The template could not be saved, the browser storage is full or blocked.', !ok); }
+  const at = setup, name = await saveScenario(at.s); if (!name || setup !== at) return;
+  if (at.isNew && at.step === 'world') renderSetup(); setupSay(name === true ? 'The scenario could not be saved, the browser storage is full or blocked.' : `Scenario "${name}" saved. You find it under Stories, Scenarios.`, name === true);
+}
+/* Returns the name, null if cancelled, or true if the storage refused it. */
+async function saveScenario(s) {
+  const name = await ask('Name of the scenario', 'Save', s.title || 'My scenario'); if (!name) return null;
+  const old = templates.find(t => t.name === name); if (old && !await ask(`Replace the scenario "${name}"?`, 'Replace')) return null;
+  const t = { id: old?.id || uid(), name, folder: old?.folder || '', at: Date.now(), setup: toTemplate(s) };
+  templates = old ? templates.map(x => x === old ? t : x) : [...templates, t]; return saveTemplates() ? name : true;
+}
+const NEW_SCENARIO = 'New scenario';
+function editScenario(t) { delete t.unnamed; openSetup(null, false, t); }
+function startScenario(t) { openSetup(null, false, t); startStory(); }
+/* The library: one card per scenario, grouped by folder. */
+function showScenarios() {
+  const d = $('#dlg'), out = f => async () => { d.close(); await f(); }, again = () => showScenarios(), keep = t => { t.at = Date.now(); saveTemplates(); again(); };
+  const folders = [...new Set(templates.map(t => t.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const order = settings.scenarioSort === 'new' ? (a, b) => b.at - a.at : (a, b) => a.name.localeCompare(b.name);
+  const move = t => {
+    const e = h('select', {}, h('option', { value: '' }, 'No folder'), folders.map(f => h('option', { value: 'f' + f }, f)), h('option', { value: '+' }, 'New folder...')); e.value = t.folder ? 'f' + t.folder : '';
+    e.addEventListener('change', async () => { if (e.value === '+') { const n = await ask('Name of the folder', 'Create', ''); if (n) t.folder = n; } else t.folder = e.value.slice(1); keep(t); }); return h('label', { class: 'f' }, h('span', {}, 'Folder'), e);
+  };
+  const card = t => {
+    const s = t.setup, c = h('details', { class: 'card', open: openCards.has('scn-' + t.id) }, h('summary', {}, t.name, h('small', {}, [s.scene.place, s.characters.length && `${s.characters.length} ${s.characters.length > 1 ? 'characters' : 'character'}`].filter(Boolean).join(', '))), h('div', {},
+      h('p', { class: 'hint' }, s.world.setting.length > 260 ? s.world.setting.slice(0, 260) + '...' : s.world.setting || 'No setting yet.', s.user.name && h('br'), s.user.name && `You are ${s.user.name}.`),
+      h('div', { class: 'row', style: 'margin-bottom:10px' }, btn('Start a new story', out(() => startScenario(t)), 'primary'), btn('Edit', out(() => editScenario(t)))), move(t),
+      h('div', { class: 'row' }, btn('Rename', async () => { const n = await ask('Name of the scenario', 'Rename', t.name); if (n) { t.name = n; delete t.unnamed; } keep(t); }),
+        btn('Duplicate', () => { let n = t.name + ' (copy)'; while (templates.some(x => x.name === n)) n += ' (copy)'; const x = readScenario(JSON.parse(JSON.stringify(t))); templates = [...templates, { ...x, id: uid(), name: n, at: Date.now() }]; saveTemplates(); again(); }),
+        btn('Export', () => download(fileName(t.name), exportText([], [t]))),
+        btn('Delete', async () => { if (await ask(`Delete the scenario "${t.name}"? Stories you started from it stay.`, 'Delete')) { templates = templates.filter(x => x !== t); saveTemplates(); } again(); }, 'danger'))));
+    c.addEventListener('toggle', () => c.open ? openCards.add('scn-' + t.id) : openCards.delete('scn-' + t.id)); return c;
+  };
+  const group = f => { const l = templates.filter(t => t.folder === f).sort(order); return l.length ? [(folders.length > 0) && h('h3', {}, f || 'No folder', h('small', { class: 'n' }, ` ${l.length}`)), l.map(card)] : []; };
+  const sort = h('select', { 'aria-label': 'Sort by' }, h('option', { value: 'name' }, 'Sorted by name'), h('option', { value: 'new' }, 'Last changed first')); sort.value = settings.scenarioSort; sort.addEventListener('change', () => { settings.scenarioSort = sort.value; saveSettings(); again(); });
+  openDialog('Scenarios', h('p', { class: 'hint' }, 'A scenario is a saved setup: world, characters, facts and style. You can start as many new stories from it as you like.'),
+    h('div', { class: 'row', style: 'margin-bottom:12px' }, btn('Save this story as a scenario', async () => { const n = await saveScenario(story); again(); if (n) toast(n === true ? 'It could not be saved, the browser storage is full.' : `Scenario "${n}" saved, from the beginning of the story.`); }),
+      btn('New scenario', out(() => { const t = { id: uid(), name: NEW_SCENARIO, folder: '', at: Date.now(), setup: newSetupStory() }; templates = [...templates, t]; openSetup(null, false, t); }))),
+    templates.length > 1 && h('div', { style: 'margin-bottom:12px' }, sort), folders.map(group), group(''), !templates.length && h('p', { class: 'hint' }, 'No scenarios yet.'));
 }
 async function useTemplate(t) {
   const at = setup;
@@ -2241,9 +2282,9 @@ const SETUP_PANES = {
   },
   world(s) {
     const c = s.world, first = setup.isNew;
-    return [h('h2', {}, 'World'), first && [h('p', { class: 'hint' }, 'Only the title, the setting and your character\'s name are required. You can press Start story as soon as they are filled in.'),
+    return [h('h2', {}, 'World'), first && !setup.scn && [h('p', { class: 'hint' }, 'Only the title, the setting and your character\'s name are required. You can press Start story as soon as they are filled in.'),
       h('div', { class: 'f' }, h('span', {}, 'Start from')), h('div', { class: 'tpl' }, btn('Empty', () => useTemplate(null)), btn('Example: The lighthouse inn', () => { const t = toTemplate(starterStory()); delete t.fresh; useTemplate(t); }),
-        templates.map(t => h('span', {}, btn(t.name, () => useTemplate(t.setup)), btn('✕', async () => { if (await ask(`Delete the template "${t.name}"?`, 'Delete')) { templates = templates.filter(x => x !== t); saveTemplates(); if (setup) renderSetup(); } }, '', { 'aria-label': `Delete template ${t.name}` }))))],
+        templates.map(t => btn(t.name, () => useTemplate(t.setup))))],
       ideaBox('world', 'Need ideas for the world?', 'e.g. a small mountain village, no magic', 'Suggest worlds'),
       sfield('Title', s, 'title'),
       h('div', { class: 'seg', role: 'group', 'aria-label': 'Canon or original' }, [['canon', 'Existing work (canon)'], ['original', 'Original world']].map(([v, l]) => btn(l, () => { c.canon = v; saveSetup(); renderSetup(); }, '', { 'aria-pressed': String(c.canon === v) }))),
@@ -2576,7 +2617,7 @@ function showStories() {
   const make = s => { addStory(s); openStory(s.id); };
   openDialog('Stories',
     h('div', { class: 'stories' }, index.map(x => btn([h('span', {}, x.title), h('small', {}, new Date(x.updatedAt).toLocaleDateString())], go(() => openStory(x.id)), '', { 'aria-current': String(x.id === story.id) }))),
-    h('div', { class: 'row' }, btn('Quick start', go(() => openSetup(null, true)), 'primary'), btn(readJSON(K.draft, null) ? 'New story (continue setup)' : 'New story, step by step', go(() => openSetup(null)))),
+    h('div', { class: 'row' }, btn('Quick start', go(() => openSetup(null, true)), 'primary'), btn(readJSON(K.draft, null) ? 'New story (continue setup)' : 'New story, step by step', go(() => openSetup(null))), btn(`Scenarios${templates.length ? ` (${templates.length})` : ''}`, go(showScenarios))),
     h('h3', {}, 'Current story'),
     h('div', { class: 'row' },
       btn('Edit setup', go(() => openSetup(story)), '', { disabled: !!run }),
@@ -2591,7 +2632,7 @@ function showStories() {
       }), 'danger')),
     h('h3', {}, 'All devices'), cloudBox(),
     h('div', { class: 'row' }, btn('Save everything', go(saveAll)), btn('Load save', go(() => $('#file').click()))),
-    h('p', { class: 'hint' }, 'One file with all stories, templates and settings. Keep it in Google Drive or another cloud and load it on the other device. Your API key is never in it.' + (+store.get(K.saved) ? ` Last saved here: ${when(+store.get(K.saved))}.` : '')));
+    h('p', { class: 'hint' }, 'One file with all stories, scenarios and settings. Keep it in Google Drive or another cloud and load it on the other device. Your API key is never in it.' + (+store.get(K.saved) ? ` Last saved here: ${when(+store.get(K.saved))}.` : '')));
 }
 const when = n => new Date(n).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 /* Offers the share menu, which leads straight to Drive, where the browser allows it. Otherwise it is a normal download. */
@@ -2622,7 +2663,7 @@ function loadSave(d, title = 'Load save', after) {
   const set = h('input', { type: 'checkbox', checked: true }), go = () => {
     after?.(); $('#dlg').close(); const r = applySave(d, choice, !!d.settings && set.checked), show = () => { applyTheme(); const id = index.some(x => x.id === story.id) ? story.id : index[0].id; story = null; openStory(id); renderPanel(); };
     if (r.out.length) { const top = [...r.out].sort((a, b) => b.updatedAt - a.updatedAt)[0]; story = null; applyTheme(); openStory(top.id); renderPanel(); } else show();
-    toast(r.out.length ? `${r.out.length} ${r.out.length > 1 ? 'stories' : 'story'} loaded.` : 'Everything here is already up to date.', 'Undo', () => { r.undo(); show(); });
+    toast([r.out.length && `${r.out.length} ${r.out.length > 1 ? 'stories' : 'story'} loaded.`, r.scenarios && `${r.scenarios} ${r.scenarios > 1 ? 'scenarios' : 'scenario'} loaded.`].filter(Boolean).join(' ') || 'Everything here is already up to date.', 'Undo', () => { r.undo(); show(); });
   };
   if (!rows.length && !d.settings) return go();
   openDialog(title, rows, d.settings && h('label', { class: 'check' }, set, 'Also take over the settings'), btn('Load', go, 'primary'));
@@ -2696,8 +2737,8 @@ async function cloudRound(cfg) {
   const all = await cloudList(cfg, ''), sha = all?.find(f => f.name === 'settings.json')?.sha, b = state.settings, now = cloudSettings();
   if (sha && sha !== b?.sha) {
     if (!cloudFree()) later = true; else {
-      const v = JSON.parse(await cloudGet(cfg, 'settings.json')), l = arr(v.templates).filter(x => x?.setup).map(x => ({ id: str(x.id) || uid(), name: str(x.name), setup: normStory(x.setup) }));
-      templates = b?.text === now ? l : [...l, ...templates.filter(x => !l.some(y => y.name === x.name))]; saveTemplates();
+      const v = JSON.parse(await cloudGet(cfg, 'settings.json')), l = arr(v.templates).filter(x => x?.setup).map(readScenario);
+      templates = b?.text === now ? l : [...l, ...templates.filter(x => !l.some(y => y.id === x.id || y.name === x.name))]; saveTemplates();
       settings = normSettings({ ...v.settings, tab: settings.tab, panelOpen: settings.panelOpen, theme: settings.theme }); saveSettings(); renderPanel();
       state.settings = { sha, text: b?.text === now ? cloudSettings() : '' }; keep();
     }
