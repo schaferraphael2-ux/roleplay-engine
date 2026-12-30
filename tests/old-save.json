@@ -1,0 +1,398 @@
+{
+  "format": "roleplay-engine",
+  "version": 1,
+  "exportedAt": "2026-12-30T21:08:00.256Z",
+  "stories": [
+    {
+      "v": 1,
+      "id": "myammnstgvieqf",
+      "title": "Hogwarts 1994/95",
+      "updatedAt": 1798664880243,
+      "world": {
+        "canon": "canon",
+        "differs": "",
+        "setting": "Hogwarts School of Witchcraft and Wizardry in Scotland, in the world of the Harry Potter books, at the start of the school year 1994/95."
+      },
+      "style": "Plain, natural prose, like a good novel for young readers. Say what happens and what people say, then stop.\n\nDialogue: people talk like real people of their age. They use normal, complete, slightly loose sentences, answer what was actually said, and may ramble, joke or ask something back. No clipped one-word sentences for effect. Nobody announces what the others already know.\nTags: \"said\" or \"asked\", or no tag. Never explain how a line was meant.\nNarration: concrete and simple. Max one gesture per reply, and only if it matters.\n\nAvoid: aphorisms, metaphors in dialogue, clever closing lines, em dashes, \"as if\" and \"as though\" comments, \"something like\", \"not X but Y\", meaningful pauses and silences.\nDon't always end on a question.\n\nWrong: \"Anna. Keller,\" she said, as if that answered something.\nRight: \"I'm Anna,\" she said. \"You're the one who wrote to the landlord about the lift, aren't you?\"\n(The names are only an example.)",
+      "styleNotes": "",
+      "styleExample": "",
+      "opening": "",
+      "facts": [
+        {
+          "id": "myammnsu75zn2c",
+          "text": "Percy Weasley has left school and works at the Ministry of Magic for Mr. Crouch.",
+          "pinned": true
+        },
+        {
+          "id": "myammnsud1rbzk",
+          "text": "Harry, Ron and Hermione are 4th years. They are not prefects.",
+          "pinned": true
+        },
+        {
+          "id": "myammnsu5e6a6h",
+          "text": "Professor Moody teaches Defence Against the Dark Arts.",
+          "pinned": true
+        },
+        {
+          "id": "myammnsu2jwdv0",
+          "text": "Remus Lupin has resigned and no longer teaches at Hogwarts.",
+          "pinned": true
+        },
+        {
+          "id": "myammnsu66ftgt",
+          "text": "The Triwizard Tournament takes place this school year instead of Quidditch.",
+          "pinned": true
+        }
+      ],
+      "documents": [],
+      "characters": [
+        {
+          "id": "myammnsuqiiibz",
+          "name": "Harry Potter",
+          "card": "Harry Potter, 14, he/him, Gryffindor 4th year. Messy black hair, glasses.\nFriendly but a bit guarded with people he doesn't know. Dislikes being stared at or treated as famous. Dry humour. Talks like a normal 14-year-old, relaxed with his friends. Sticks up for his friends. Impatient with fuss and paperwork.",
+          "goal": "",
+          "relationship": "",
+          "knowledge": [
+            {
+              "id": "myammnsux6z53k",
+              "text": "Robin Falk is a new 4th year from Norway. He is known for filing formal complaints."
+            },
+            {
+              "id": "myammnsunqi55w",
+              "text": "There is no Quidditch this year because of the Triwizard Tournament."
+            },
+            {
+              "id": "myammnsutz3pvr",
+              "text": "Moody teaches Defence Against the Dark Arts now. Lupin resigned at the end of last year."
+            },
+            {
+              "id": "myammnsum92mzc",
+              "text": "Percy works at the Ministry for Mr. Crouch."
+            }
+          ],
+          "present": true
+        },
+        {
+          "id": "myammnsud0g2q1",
+          "name": "Hermione Granger",
+          "card": "Hermione Granger, 14, she/her, Gryffindor 4th year. Bushy brown hair, usually carrying books.\nClever, thorough, sometimes bossy. Corrects mistakes. Respects rules but not unfair ones. Speaks quickly and in full sentences. Kind once she trusts someone.",
+          "goal": "",
+          "relationship": "",
+          "knowledge": [
+            {
+              "id": "myammnsuui1enp",
+              "text": "Robin Falk is a new 4th year from Norway. He is known for filing formal complaints."
+            },
+            {
+              "id": "myammnsue5dtjv",
+              "text": "The Triwizard Tournament is a contest between Hogwarts, Beauxbatons and Durmstrang."
+            },
+            {
+              "id": "myammnsunfk47k",
+              "text": "Moody teaches Defence Against the Dark Arts now. Lupin resigned at the end of last year."
+            },
+            {
+              "id": "myammnsultxk03",
+              "text": "Percy works at the Ministry for Mr. Crouch."
+            }
+          ],
+          "present": true
+        },
+        {
+          "id": "myammnsufh9nea",
+          "name": "Ron Weasley",
+          "card": "Ron Weasley, 14, he/him, Gryffindor 4th year. Tall, red hair, freckles.\nFunny, blunt, loyal, easily embarrassed about money. Hungry most of the time. Casual speech, says \"blimey\" now and then. Finds bureaucracy ridiculous, partly because of Percy.",
+          "goal": "",
+          "relationship": "",
+          "knowledge": [
+            {
+              "id": "myammnsuqfvspo",
+              "text": "Robin Falk is a new 4th year from Norway. He is known for filing formal complaints."
+            },
+            {
+              "id": "myammnsuntmk0n",
+              "text": "There is no Quidditch this year because of the Triwizard Tournament."
+            },
+            {
+              "id": "myammnsuu000dt",
+              "text": "Moody teaches Defence Against the Dark Arts now. Lupin resigned at the end of last year."
+            },
+            {
+              "id": "myammnsu59hpbr",
+              "text": "My brother Percy works at the Ministry for Mr. Crouch and talks about him constantly."
+            }
+          ],
+          "present": true
+        }
+      ],
+      "user": {
+        "name": "Robin Falk",
+        "abilities": "",
+        "weaknesses": "",
+        "secret": "",
+        "card": "Robin Falk, 14, he/him, Gryffindor 4th year, Norwegian, new at Hogwarts this term.\nPolite, precise and stubborn. When a rule is broken or unclear, he files a formal written complaint with numbered points and keeps a copy."
+      },
+      "scene": {
+        "place": "Great Hall, Gryffindor table",
+        "date": "Saturday, 10 September 1994",
+        "time": "9:30"
+      },
+      "summary": {
+        "text": "",
+        "stale": false
+      },
+      "messages": [
+        {
+          "id": "myammnsurz33i9",
+          "role": "story",
+          "cost": null,
+          "witnesses": [
+            "myammnsuqiiibz",
+            "myammnsud0g2q1",
+            "myammnsufh9nea"
+          ],
+          "text": "The Great Hall was half empty, as it usually was on a Saturday morning. Ron was on his third helping of bacon. Hermione had a book open against the milk jug and was reading while she ate.\n\nHarry moved his bag off the bench to make room. \"You can sit here,\" he said to Robin. \"What's all the parchment for?\""
+        },
+        {
+          "id": "myammnuohjpf95",
+          "role": "user",
+          "text": "I wait.",
+          "witnesses": [
+            "myammnsuqiiibz",
+            "myammnsud0g2q1",
+            "myammnsufh9nea"
+          ],
+          "cost": null,
+          "move": {
+            "moved": false,
+            "before": {
+              "place": "Great Hall, Gryffindor table",
+              "date": "Saturday, 10 September 1994",
+              "time": "9:10, breakfast",
+              "present": [
+                "myammnsuqiiibz",
+                "myammnsud0g2q1",
+                "myammnsufh9nea"
+              ]
+            },
+            "after": {
+              "place": "Great Hall, Gryffindor table",
+              "date": "Saturday, 10 September 1994",
+              "time": "9:30",
+              "present": [
+                "myammnsuqiiibz",
+                "myammnsud0g2q1",
+                "myammnsufh9nea"
+              ]
+            },
+            "along": [],
+            "created": []
+          }
+        },
+        {
+          "id": "myammnv9smhrgw",
+          "role": "story",
+          "text": "Ron nodded and ate more bacon at the table.",
+          "witnesses": [
+            "myammnsuqiiibz",
+            "myammnsud0g2q1",
+            "myammnsufh9nea"
+          ],
+          "cost": {
+            "total": 0.0006000000000000001,
+            "steps": {
+              "scene": 0.0001,
+              "characters": 0.0002,
+              "narrator": 0.0001,
+              "checker": 0.0001,
+              "archivist": 0.0001
+            },
+            "unknown": false,
+            "calls": [
+              {
+                "step": "scene",
+                "cost": 0.0001,
+                "sec": 0,
+                "in": 1000,
+                "out": 100,
+                "think": 0,
+                "cut": false
+              },
+              {
+                "step": "characters",
+                "cost": 0.0001,
+                "sec": 0,
+                "in": 1000,
+                "out": 100,
+                "think": 0,
+                "cut": false
+              },
+              {
+                "step": "characters",
+                "cost": 0.0001,
+                "sec": 0,
+                "in": 1000,
+                "out": 100,
+                "think": 0,
+                "cut": false
+              },
+              {
+                "step": "narrator",
+                "cost": 0.0001,
+                "sec": 0,
+                "in": 1000,
+                "out": 100,
+                "think": 0,
+                "cut": false
+              },
+              {
+                "step": "checker",
+                "cost": 0.0001,
+                "sec": 0,
+                "in": 1000,
+                "out": 100,
+                "think": 0,
+                "cut": false
+              },
+              {
+                "step": "archivist",
+                "cost": 0.0001,
+                "sec": 0,
+                "in": 1000,
+                "out": 100,
+                "think": 0,
+                "cut": false
+              }
+            ]
+          },
+          "trace": {
+            "status": "ok",
+            "draft": "Ron nodded and ate more bacon at the table.",
+            "final": "Ron nodded and ate more bacon at the table.",
+            "problems": [],
+            "auto": [],
+            "notes": {
+              "Harry Potter": {
+                "intent": "x",
+                "action": "nods",
+                "spoken_points": [
+                  "Hi there"
+                ],
+                "to": "",
+                "mood": ""
+              },
+              "Hermione Granger": {
+                "intent": "x",
+                "action": "nods",
+                "spoken_points": [
+                  "Hi there"
+                ],
+                "to": "",
+                "mood": ""
+              }
+            }
+          }
+        },
+        {
+          "id": "myammnvvjpe0ee",
+          "role": "user",
+          "text": "ok",
+          "witnesses": [
+            "myammnsuqiiibz",
+            "myammnsud0g2q1",
+            "myammnsufh9nea"
+          ],
+          "cost": null
+        },
+        {
+          "id": "myammnvzz0bcep",
+          "role": "story",
+          "text": "Ron nodded and ate more bacon at the table.",
+          "witnesses": [
+            "myammnsuqiiibz",
+            "myammnsud0g2q1",
+            "myammnsufh9nea"
+          ],
+          "cost": {
+            "total": 0.0005,
+            "steps": {
+              "scene": 0.0001,
+              "characters": 0.0001,
+              "narrator": 0.0001,
+              "checker": 0.0001,
+              "archivist": 0.0001
+            },
+            "unknown": false,
+            "calls": [
+              {
+                "step": "scene",
+                "cost": 0.0001,
+                "sec": 0,
+                "in": 1000,
+                "out": 100,
+                "think": 0,
+                "cut": false
+              },
+              {
+                "step": "characters",
+                "cost": 0.0001,
+                "sec": 0,
+                "in": 1000,
+                "out": 100,
+                "think": 0,
+                "cut": false
+              },
+              {
+                "step": "narrator",
+                "cost": 0.0001,
+                "sec": 0,
+                "in": 1000,
+                "out": 100,
+                "think": 0,
+                "cut": false
+              },
+              {
+                "step": "checker",
+                "cost": 0.0001,
+                "sec": 0,
+                "in": 1000,
+                "out": 100,
+                "think": 0,
+                "cut": false
+              },
+              {
+                "step": "archivist",
+                "cost": 0.0001,
+                "sec": 0,
+                "in": 1000,
+                "out": 100,
+                "think": 0,
+                "cut": false
+              }
+            ]
+          },
+          "trace": {
+            "status": "ok",
+            "draft": "Ron nodded and ate more bacon at the table.",
+            "final": "Ron nodded and ate more bacon at the table.",
+            "problems": [],
+            "auto": [],
+            "notes": {
+              "Ron Weasley": {
+                "intent": "x",
+                "action": "nods",
+                "spoken_points": [
+                  "Hi there"
+                ],
+                "to": "",
+                "mood": ""
+              }
+            }
+          }
+        }
+      ],
+      "suggestions": [],
+      "totalCost": 0.0011000000000000003
+    }
+  ]
+}
