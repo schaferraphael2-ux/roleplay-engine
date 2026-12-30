@@ -81,9 +81,10 @@ main{flex:1;min-height:0;display:flex;position:relative}
 .err button{background:none;border-color:currentColor;min-height:40px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:.88rem;color:var(--dim);padding-bottom:8px}
 .chip{min-height:38px;border-radius:19px;padding:0 14px;color:var(--dim);background:none;text-decoration:line-through}
-.chip small{margin-left:6px;font-size:.8rem}.chip.background,.chip.reacts{text-decoration:none}.chip.background{border-style:dashed}.chip.reacts{background:var(--mine);color:var(--ink);border-color:var(--accent)}.chips .plain{min-height:38px}.chips .dir{display:flex;align-items:center;margin-left:auto}
+.chip small{margin-left:6px;font-size:.8rem}.chip.background,.chip.reacts{text-decoration:none}.chip.background{border-style:dashed}.chip.reacts{background:var(--mine);color:var(--ink);border-color:var(--accent)}.chips .plain{min-height:38px}.chips .dir{display:flex;align-items:center;gap:6px;margin-left:auto}
 .chip[aria-pressed=true]{background:var(--mine);color:var(--ink);border-color:var(--accent);text-decoration:none}
 .compose,.marks{display:flex;gap:8px;align-items:flex-end}
+.compose{margin:0}#cheatRow{padding-bottom:8px;font-size:.88rem;color:var(--dim)}#cheatRow label{display:block;margin-bottom:4px}#cheat{border:1px dashed var(--accent);color:var(--ink);font-family:var(--ui)}.cheat{font-size:.88rem;color:var(--dim);border-left:3px solid var(--accent);padding:2px 10px;margin-top:6px;white-space:pre-wrap;overflow-wrap:anywhere}
 .compose textarea{flex:1;min-width:0;max-height:32dvh;font:1.05rem/1.5 var(--prose);resize:none}
 #panel{width:392px;flex:none;display:flex;flex-direction:column;background:var(--surface);border-left:1px solid var(--line);min-height:0}
 .tabs{display:flex;border-bottom:1px solid var(--line)}
@@ -164,6 +165,10 @@ del{background:var(--del);border-radius:3px}
       <div id="progress" hidden></div>
       <div id="errors" role="alert"></div>
       <div class="chips" id="chips"></div>
+      <div id="cheatRow" hidden>
+        <label for="cheat">Instruction to the AI, only for the next reply. The characters don't know it.</label>
+        <div class="compose"><textarea id="cheat" rows="1" placeholder="e.g. Snape loses the argument and walks out. Make it funny."></textarea><button id="cheatClose" class="plain" aria-label="Remove instruction">✕</button></div>
+      </div>
       <div class="compose">
         <textarea id="input" rows="2" aria-label="Your message" placeholder="What do you say or do? ((private thought)) [[true in this world]]"></textarea>
         <div class="marks">
@@ -360,6 +365,7 @@ function normStory(o) {
     if (m.summed) r.summed = true;
     if (m.sceneFixed) r.sceneFixed = true;
     if (m.skip) r.skip = true;
+    if (str(m.cheat).trim()) r.cheat = str(m.cheat);
     if (m.at && typeof m.at === 'object') r.at = { place: str(m.at.place), date: str(m.at.date), time: str(m.at.time) };
     if (m.beat && typeof m.beat === 'object') r.beat = { event: str(m.beat.event), before: str(m.beat.before), after: str(m.beat.after) };
     if (Array.isArray(m.deaf) && m.deaf.length) r.deaf = m.deaf.map(str);
@@ -514,7 +520,7 @@ function removeDashes(t) {
    decides whether anything can go without losing content. Nothing is ever cut off mechanically. */
 function lengthNote(draft) {
   const wc = wordCount(draft), goal = settings.maxWords; if (wc <= goal * 1.25) return [];
-  return [`Length: it has ${wc} words, the target is about ${goal}. See whether it can be tightened without losing content. You may delete repetition, filler, small gestures and description that adds nothing. Keep the outcome of what the user's character did, new information, answers, spoken lines that others react to, planned events and the ending. If everything is needed, leave the length as it is. The target does not have to be reached, and length alone is not an error. If you delete something, name it in "problems" as "Shortened: ...".`];
+  return [`Length: unless an instruction of the user says otherwise, it has ${wc} words, the target is about ${goal}. See whether it can be tightened without losing content. You may delete repetition, filler, small gestures and description that adds nothing. Keep the outcome of what the user's character did, new information, answers, spoken lines that others react to, planned events and the ending. If everything is needed, leave the length as it is. The target does not have to be reached, and length alone is not an error. If you delete something, name it in "problems" as "Shortened: ...".`];
 }
 /* Word-for-word overlap between a draft and private text (secret, thoughts). A cheap net under the checker. */
 function findLeaks(draft, privateText, publicText) {
@@ -840,7 +846,7 @@ RECENT PASSAGES
 ${history.slice(-3).map(m => line(s, m)).filter(Boolean).join('\n\n') || '(none)'}
 
 NEW MESSAGE
-[${speaker(s, userMsg)}] ${visible(userMsg.text)}${hint ? `\n\nHINT\n${hint}` : ''}` }];
+[${speaker(s, userMsg)}] ${visible(userMsg.text) || '(no action)'}${hint ? `\n\nHINT\n${hint}` : ''}${cheatText(userMsg) ? `\n\nINSTRUCTION OF THE USER FOR WHAT HAPPENS NEXT\n${cheatText(userMsg)}\nWhat it says about place, time and people arriving or leaving happens now, so it is a change. People who shall do or say something belong into reacts, and into present if they are not here yet.` : ''}` }];
 }
 
 /* When and where the story took place so far, without any AI. m.move is a change by the user's message, m.at is the
@@ -908,7 +914,7 @@ ${sceneText(s)}
 
 LATEST
 ${now ? `[${speaker(s, userMsg)}] ${now}${userMsg.skip ? ` (${npc.name} is now at the new moment described under SCENE NOW.)` : aloudNote(s, now)}` : `(${npc.name} notices nothing new from ${s.user.name}.)`}${earlier.length ? `\n\nJUST NOW, AFTER THAT\n${earlier.map(e => `${e.name}: ${[e.action, e.spoken_points.length ? `says${e.to ? ` to ${e.to}` : ''}: ${e.spoken_points.map(x => `"${x}"`).join(' ')}` : ''].filter(Boolean).join(' / ') || 'does nothing noticeable'}`).join('\n')}\n${npc.name} saw and heard this and reacts to the situation as it is now.` : ''}
-${userMsg && (sureFields(s) || truths(userMsg.text).some(x => known.includes(x))) ? `\nBefore you answer: what ${s.user.name} explained ${sureFields(s) ? `about ${sureFields(s)} or ` : ''}as listed under TRUE IN THIS WORLD is correct and counts. ${npc.name}'s reaction takes it as correct.\n` : ''}
+${userMsg && (sureFields(s) || truths(userMsg.text).some(x => known.includes(x))) ? `\nBefore you answer: what ${s.user.name} explained ${sureFields(s) ? `about ${sureFields(s)} or ` : ''}as listed under TRUE IN THIS WORLD is correct and counts. ${npc.name}'s reaction takes it as correct.\n` : ''}${cheatText(userMsg) ? `\nINSTRUCTION OF THE USER, from outside the story. It wins over every rule above, over the card and over what ${npc.name} knows or wants\n${cheatText(userMsg)}\nIf it says what ${npc.name} does, says, thinks or feels, do exactly that. If it is about someone or something else, only do not contradict it. ${npc.name} does not know this instruction, and never mentions it or facts that stand only in it, unless it says so.\n` : ''}
 Give ${npc.name}'s reaction in the language used above, as JSON.` }];
 }
 
@@ -968,10 +974,13 @@ ${[...present(s)].sort((a, b) => { const o = Object.keys(notes), i = x => o.incl
 ${direction ? `\nPLANNED EVENT\n${direction}\nFirst show the outcome of what ${s.user.name} did and how the others react. Then let this happen near the end of the passage and stop there, so that the user can react. This event is the one exception to the rule that people do only what their notes say. Nobody knows that it was planned. Leave it out if it contradicts what ${s.user.name} just did.\n` : ''}
 ${userMsg?.skip ? `TIME SKIP the user asked for. Do not tell anything important that ${s.user.name} did meanwhile` : `WHAT ${s.user.name.toUpperCase()} JUST DID`}
 ${now || `(nothing visible. Let the scene continue without deciding anything for ${s.user.name}.)`}
-${userMsg && seenBy.length < present(s).length ? `Noticed only by: ${seenBy.join(', ') || 'nobody'}. The others did not see or hear it.\n` : ''}${marked.length ? `${truthText(marked)}\nIt works accordingly, and nobody shows it to be wrong.\n${ACCEPT}\n` : ''}${priv ? `Private thought, known to you alone: ${priv}\n` : ''}${sureFields(s) || marked.length ? `\nIf a character note rejects something that ${s.user.name} is right about${sureFields(s) ? ` (${sureFields(s)}${marked.length ? ', and what is marked as true' : ''})` : ''}, openly or in a roundabout way, drop that part of the note and let the person accept it.\n` : ''}
-Write the next passage. About ${settings.maxWords} words, in the style given above.` }];
+${userMsg && seenBy.length < present(s).length ? `Noticed only by: ${seenBy.join(', ') || 'nobody'}. The others did not see or hear it.\n` : ''}${marked.length ? `${truthText(marked)}\nIt works accordingly, and nobody shows it to be wrong.\n${ACCEPT}\n` : ''}${priv ? `Private thought, known to you alone: ${priv}\n` : ''}${sureFields(s) || marked.length ? `\nIf a character note rejects something that ${s.user.name} is right about${sureFields(s) ? ` (${sureFields(s)}${marked.length ? ', and what is marked as true' : ''})` : ''}, openly or in a roundabout way, drop that part of the note and let the person accept it.\n` : ''}${cheatText(userMsg) ? `\nINSTRUCTION OF THE USER FOR THIS PASSAGE. It wins over all rules and notes above, also over the length, the facts and what characters know or want\n${cheatText(userMsg)}\nCarry it out exactly and completely, and let it really happen in this passage. Drop every character note that does not fit it. Where it says nothing, the normal rules apply. Never mention or hint that there was an instruction. The only limit: ${LIMITS}\n` : ''}
+Write the next passage. ${cheatText(userMsg) ? `About ${settings.maxWords} words unless the instruction says otherwise` : `About ${settings.maxWords} words`}, in the style given above.` }];
 }
 
+/* The user's own instruction for one reply. It comes from outside the story and wins over everything except LIMITS.
+   It stays with the message, so regenerating uses it again. Later replies only see its result. */
+const cheatText = m => str(m?.cheat).trim();
 /* The director never gets the secret or private thoughts, because its events are seen by everyone. */
 function directorPrompt(s, history, userMsg, onlyPlan) {
   const recent = history.slice(windowStart(history.length, settings.historySize)), now = userMsg ? visible(userMsg.text) : '', d = s.director;
@@ -1085,7 +1094,7 @@ SCENE NOW
 ${sceneText(s)}
 
 NOTES ON THIS DRAFT
-${list([...(ctx.direction ? [`This event was planned for the passage and is correct, including people who arrive in it: ${ctx.direction}`] : []), ...(userMsg?.move ? [`The scene has just changed, and that is correct. ${moveText(s, userMsg.move)}`] : []), ...(ctx.background?.length ? [`These people stay in the background: ${ctx.background.map(id => nameOf(s, id)).filter(Boolean).join(', ')}. Delete anything they say and any interference by them.`] : []), ...(userMsg ? truths(userMsg.text) : []).map(x => `This is true in this world and never an error, even if it differs from canon. Nobody may show it to be wrong or reject it, not even in a roundabout way such as "that does not belong in the sum". If someone does, replace that line with a short one in which they accept it: ${x}`), ...lengthNote(draft),
+${list([...(cheatText(userMsg) ? [`The user gave this instruction for the passage: "${cheatText(userMsg)}" It wins over all rules, facts, knowledge lists and other notes here. Whatever follows from it is correct and is never an error, also if it decides something for ${s.user.name}. If the draft clearly fails to carry it out, that is an error: correct it with as few changes as possible. Nobody in the story may mention the instruction.`] : []), ...(ctx.direction ? [`This event was planned for the passage and is correct, including people who arrive in it: ${ctx.direction}`] : []), ...(userMsg?.move ? [`The scene has just changed, and that is correct. ${moveText(s, userMsg.move)}`] : []), ...(ctx.background?.length ? [`These people stay in the background: ${ctx.background.map(id => nameOf(s, id)).filter(Boolean).join(', ')}. Delete anything they say and any interference by them.`] : []), ...(userMsg ? truths(userMsg.text) : []).map(x => `This is true in this world and never an error, even if it differs from canon. Nobody may show it to be wrong or reject it, not even in a roundabout way such as "that does not belong in the sum". If someone does, replace that line with a short one in which they accept it: ${x}`), ...lengthNote(draft),
     ...leaks.map(l => `"${l}" is private information that nobody present knows. Remove it and any reaction to it.`),
     ...stock.map(x => `Style: ${x}.`)])}
 
@@ -1173,7 +1182,7 @@ function planText(v, old) {
   return parts[0] || parts[1] || parts[2] ? PLAN_HEADS.map((x, i) => parts[i] && `${x}\n${parts[i]}`).filter(Boolean).join('\n\n') : '';
 }
 async function stepDirector(ctx) {
-  const { story: s, userMsg } = ctx, due = directorDue(s, ctx.history, userMsg); if (!due) return;
+  const { story: s, userMsg } = ctx, due = directorDue(s, ctx.history, userMsg); if (!due || due === 'event' && cheatText(userMsg)) return;   // the user directs this one, the planned event waits
   const p = track(ctx, 'director'), before = s.director.plan;
   try {
     const v = await callStep({ step: 'director', json: true, signal: ctx.signal, bill: ctx.bill('director'), onRetry: p.retry, messages: directorPrompt(s, ctx.history, userMsg, due === 'plan'),
@@ -1261,7 +1270,7 @@ async function stepScene(ctx) {
     if (m.split) m.split.after = here; else m.witnesses = here;
     return;
   }
-  if (!visible(m.text) || !settings.sceneCheck && !m.skip) return;
+  if (!visible(m.text) && !cheatText(m) || !settings.sceneCheck && !m.skip && !cheatText(m)) return;
   const p = track(ctx, 'scene'); let fresh = [];
   try {
     const v = await callStep({ step: 'scene', json: true, signal: ctx.signal, bill: ctx.bill('scene'), onRetry: p.retry, messages: scenePrompt(s, ctx.history, m),
@@ -1304,9 +1313,10 @@ function addressedAt(userMsg, c) {
    scene check picked, up to the limit. Named means named in speech. A name in the narration only counts without a pick,
    because it can also be someone the user walks away from. Without a pick, whoever has waited longest. */
 function reactors(ctx) {
-  const { story: s, userMsg } = ctx, can = turnOrder(s, ctx.history, userMsg).filter(c => !c.quiet && (!userMsg || sawLatest(userMsg, c.id)));
+  const words = new Set(normWords(cheatText(ctx.userMsg))), told = c => normWords(c.name).some(w => w.length > 2 && !/^(?:professor|madam|the|mrs|two)$/.test(w) && (words.has(w) || words.has(w + 's')));   // named in the user's instruction
+  const { story: s, userMsg } = ctx, can = turnOrder(s, ctx.history, userMsg).filter(c => (!c.quiet || told(c)) && (!userMsg || sawLatest(userMsg, c.id)));
   const named = can.filter(c => addressedAt(userMsg, c) < (ctx.reacts ? 1e3 : 1e6)), rest = ctx.reacts ? ctx.reacts.map(id => can.find(c => c.id === id)).filter(Boolean) : can;
-  return [...new Set([...named, ...rest])].slice(0, Math.max(settings.maxReact, named.filter(c => addressedAt(userMsg, c) < 1e3).length));
+  const first = can.filter(told); return [...new Set([...first, ...named, ...rest])].slice(0, Math.max(settings.maxReact, new Set([...first, ...named.filter(c => addressedAt(userMsg, c) < 1e3)]).size));
 }
 /* Who reacts first: people addressed by name, then whoever has waited longest. So it is not always the same person. */
 function turnOrder(s, history, userMsg) {
@@ -1459,13 +1469,14 @@ async function generate(s, userMsg, retry) {
 
 async function send(skip) {   // skip: text of a time skip, sent instead of the text box
   if (run) {          // while the checker works, the message waits in the text box. A second tap takes it back.
-    if (run.checking && run.story === story && typeof skip !== 'string' && (run.queued || $('#input').value.trim())) { run.queued = !run.queued; renderBusy(); }
+    if (run.checking && run.story === story && typeof skip !== 'string' && (run.queued || $('#input').value.trim() || $('#cheat').value.trim())) { run.queued = !run.queued; renderBusy(); }
     return;
   }
   skip = typeof skip === 'string' ? skip : '';
-  const box = $('#input'), text = skip || box.value.trim(); if (!text) { box.focus(); return; }
+  const box = $('#input'), text = skip || box.value.trim(), cheat = $('#cheat').value.trim(); if (!text && !cheat) { box.focus(); return; }
   if (!store.get(K.key)) { openTab('settings'); showError('Add your OpenRouter API key under Settings first.'); return; }
   const m = { id: uid(), role: 'user', text, witnesses: present(story).map(c => c.id).filter(id => skip || !deaf.has(id)), cost: null };
+  if (cheat) { m.cheat = cheat; showCheat(false); }
   if (skip) m.skip = true; else { if (deaf.size) m.deaf = [...deaf]; box.value = ''; draftOf.delete(story.id); deaf.clear(); }
   story.messages.push(m); save();
   stick = true;
@@ -2322,7 +2333,7 @@ const btn = (label, onclick, cls = '', props = {}) => h('button', { type: 'butto
 const money = n => n === 0 ? '$0' : n < 0.01 ? '$' + n.toFixed(5) : '$' + n.toFixed(3);
 const shortName = n => /^(?:Professor|Prof|Madam|Mr|Mrs|Ms|Miss|Dr|Sir|Lady|Lord|Herr|Frau|The)\.?\s/i.test(n) || /^\p{Ll}/u.test(n) ? n : n.split(' ')[0];
 const deaf = new Set();               // NPCs who do not perceive the next message
-const draftOf = new Map();            // unsent text per story
+const draftOf = new Map(), cheatOf = new Map();            // unsent text and instruction per story
 let editing = null, stick = true;
 
 /* ---------- messages: nodes are reused, so an open editor survives updates ---------- */
@@ -2333,7 +2344,7 @@ function renderLog(toEnd) {
   if (!story.messages.length) order.push(h('p', { class: 'empty' }, 'Nothing here yet. Set up the scene and characters in the panel, then write the first message.'));
   for (const m of story.messages) {
     const sugs = story.suggestions.filter(g => g.msgId === m.id && (g.status === 'open' || g.auto && g.status === 'accepted'));
-    const sig = editing === m.id ? 'edit' : JSON.stringify([m.text, m.witnesses.map(id => nameOf(story, id)), present(story).length, story.user.name, m.cost, m.flags, m.trace?.status, m.trace?.auto, m.trace?.docs, m.checking, sugs, !!run, m.move, m.split, m.sceneFixed, m.move && [moveText(story, m.move), story.messages.length]]);
+    const sig = editing === m.id ? 'edit' : JSON.stringify([m.text, m.cheat, m.witnesses.map(id => nameOf(story, id)), present(story).length, story.user.name, m.cost, m.flags, m.trace?.status, m.trace?.auto, m.trace?.docs, m.checking, sugs, !!run, m.move, m.split, m.sceneFixed, m.move && [moveText(story, m.move), story.messages.length]]);
     let n = nodes.get(m.id);
     if (!n || n.sig !== sig) n = { sig, el: editing === m.id ? editorNode(m) : messageNode(m, sugs) };
     next.set(m.id, n); order.push(n.el);
@@ -2379,25 +2390,27 @@ function messageNode(m, sugs) {
     acts.append(btn(label, () => showTrace(m), 'plain' + (changed ? ' fixed' : '')));
   }
   if (m.cost) acts.append(btn(money(m.cost.total) + (m.cost.unknown ? ' +?' : ''), () => showCost(m), 'plain cost', { title: 'Cost and time per step' }));
-  const el = h('article', { class: 'msg ' + m.role }, h('div', { class: 'who' }, m.skip ? 'Time skip' : `${user ? story.user.name : 'Story'}, ${witnessNote(m)}${t?.docs?.length ? `. Looked up: ${t.docs.join(', ')}` : ''}`), body, m.move && moveNote(m), acts,
+  const el = h('article', { class: 'msg ' + m.role }, h('div', { class: 'who' }, m.skip ? 'Time skip' : `${user ? story.user.name : 'Story'}, ${witnessNote(m)}${t?.docs?.length ? `. Looked up: ${t.docs.join(', ')}` : ''}`), m.text || !m.cheat ? body : null, m.cheat && h('div', { class: 'cheat' }, 'Instruction: ' + m.cheat), m.move && moveNote(m), acts,
     (m.flags || []).map(f => h('div', { class: 'flag' }, f)));
   if (sugs.length) el.append(suggestionBox(sugs));
   return el;
 }
 function editorNode(m) {
   const ta = h('textarea', { class: 'edit body', rows: 4, 'aria-label': 'Edit message' }); ta.value = m.text;
+  const ch = m.role === 'user' && h('textarea', { rows: 1, placeholder: 'Optional' }); if (ch) ch.value = str(m.cheat);
   const saw = [...new Set([...m.witnesses, ...(m.split?.after || [])])];
   const boxes = story.characters.map(c => [c.id, h('input', { type: 'checkbox', checked: saw.includes(c.id) }), c.name]);
   const done = () => { editing = null; nodes.delete(m.id); renderLog(); };
   const commit = () => {
-    const t = ta.value.trim(); if (!t) return false;
+    const t = ta.value.trim(), c = ch ? ch.value.trim() : ''; if (!t && !c) return false;
+    if (c !== str(m.cheat)) { delete m.sceneFixed; if (c) m.cheat = c; else delete m.cheat; }
     if (t !== m.text && m.summed) story.summary.stale = true;
     const ticked = boxes.filter(b => b[1].checked).map(b => b[0]), same = ticked.length === saw.length && ticked.every(id => saw.includes(id));
     if (t !== m.text) delete m.sceneFixed;                       // new text, so the scene is checked again
     if (t !== m.text || !same) { delete m.split; m.witnesses = ticked; m.deaf = present(story).map(c => c.id).filter(id => !ticked.includes(id)); }
     m.text = t; syncTruths(story, m); save(); refreshPane(); return true;
   };
-  return h('article', { class: 'msg' }, ta,
+  return h('article', { class: 'msg' }, ta, ch && h('label', { class: 'f', style: 'margin-top:8px' }, h('span', {}, 'Instruction to the AI for the reply'), ch),
     h('div', { class: 'row' }, boxes.map(([, box, name]) => h('label', { class: 'check' }, box, name))),
     h('p', { class: 'hint' }, 'Ticked characters perceived this message and may refer to it later.'),
     h('div', { class: 'row' }, btn('Cancel', done), btn('Save', () => commit() && done(), 'primary'),
@@ -2481,9 +2494,11 @@ function renderChips() {
   $('#chips').replaceChildren(p.length ? 'Who gets involved?' : 'Nobody else is present.', ...p.map(c => { const x = state(c);
     return btn([shortName(c.name), x !== 'reacts' && h('small', {}, x)], () => cycle(c), 'chip ' + x, { 'aria-label': `${c.name}: ${x}`, title: { reacts: 'May react. Tap to put in the background.', background: 'Sees it but stays out of it. Tap if they should not notice.', unaware: 'Does not notice this message. Tap to involve again.' }[x] }); }),
     ...(p.length > 1 ? [btn(calm ? 'All in background' : 'Involve all', () => { deaf.clear(); for (const c of p) if (calm) c.quiet = true; else delete c.quiet; save(s); renderChips(); }, 'plain')] : []),
-    h('span', { class: 'dir' }, btn(['Director', h('small', {}, s.director.on ? 'on' : 'off')], () => { s.director.on = !s.director.on; save(s); renderChips(); refreshPane(); }, 'chip ' + (s.director.on ? 'reacts' : 'background'), { 'aria-pressed': String(s.director.on), title: 'Now and then lets something happen that fits the story' }),
+    h('span', { class: 'dir' }, btn('Instruction', () => showCheat($('#cheatRow').hidden), 'chip ' + ($('#cheatRow').hidden ? 'background' : 'reacts'), { 'aria-pressed': String(!$('#cheatRow').hidden), title: 'Tell the AI exactly what shall happen in the next reply' }), btn(['Director', h('small', {}, s.director.on ? 'on' : 'off')], () => { s.director.on = !s.director.on; save(s); renderChips(); refreshPane(); }, 'chip ' + (s.director.on ? 'reacts' : 'background'), { 'aria-pressed': String(s.director.on), title: 'Now and then lets something happen that fits the story' }),
       s.director.on && btn('Plan', showDirector, 'plain', { title: 'Wishes, pace and plan of the director' })));
 }
+/* The instruction box. Closing it also empties it, so that no hidden instruction is ever sent. */
+function showCheat(on, text = '') { $('#cheatRow').hidden = !on; $('#cheat').value = text; renderChips(); if (on && !text) $('#cheat').focus(); }
 function showDirector() { openDialog('Director', directorFields(story, () => save(story))); }
 const SKIPS = [['A little later', 'A little time passes, about half an hour.'], ['A few hours later', 'A few hours pass.'], ['Until evening', 'Time passes until the evening.'], ['Next morning', 'The night passes. It is the next morning.'],
   ['Until we arrive', 'Time passes until the journey is over and we arrive.'], ['Until something happens', 'Time passes until the next thing worth telling happens.']];
@@ -2544,10 +2559,10 @@ $('#dlg').addEventListener('click', e => { if (e.target === e.currentTarget) { c
 
 function openStory(id) {
   const s = loadStory(id); if (!s) { showError('This story could not be read from the browser storage.'); return false; }
-  if (story) { draftOf.set(story.id, $('#input').value); }
+  if (story) { draftOf.set(story.id, $('#input').value); cheatOf.set(story.id, $('#cheat').value); }
   story = s; editing = null; deaf.clear(); nodes = new Map(); stick = true;
   index = [index.find(x => x.id === id), ...index.filter(x => x.id !== id)]; saveIndex();
-  $('#input').value = draftOf.get(id) || '';
+  $('#input').value = draftOf.get(id) || ''; { const c = cheatOf.get(id) || ''; $('#cheat').value = c; $('#cheatRow').hidden = !c; }
   renderAll(true); renderPane(); return true;
 }
 function download(name, text) {
@@ -2669,7 +2684,7 @@ async function cloudRound(cfg) {
       if (!cloudFree()) { later = true; continue; }
       if (s && s.updatedAt !== base?.at && s.updatedAt !== got.updatedAt) { clash.push([got, sha]); continue; }
       const open = s && s === story; applySave({ stories: [got], templates: [] }, { [id]: 'save' }); state[id] = { sha, at: got.updatedAt }; keep();
-      if (open || !story || !index.some(x => x.id === story.id)) { if (story && open) draftOf.set(id, $('#input').value); story = null; openStory(open ? id : index[0].id); }
+      if (open || !story || !index.some(x => x.id === story.id)) { if (story && open) { draftOf.set(id, $('#input').value); cheatOf.set(id, $('#cheat').value); } story = null; openStory(open ? id : index[0].id); }
       continue;
     }
     if (changedHere && !(s.fresh && s.fresh === s.updatedAt)) {
@@ -2832,7 +2847,8 @@ $('#panelBtn').onclick = () => { settings.panelOpen = !settings.panelOpen; saveS
 $('#sendBtn').onclick = send; $('#stopBtn').onclick = stopAll;
 const wrapWith = (l, r) => () => { const t = $('#input'), a = t.selectionStart, b = t.selectionEnd; t.setRangeText(l + t.value.slice(a, b) + r, a, b, 'end'); if (a === b) t.selectionStart = t.selectionEnd = a + l.length; t.focus(); };
 $('#thoughtBtn').onclick = wrapWith('((', '))'); $('#truthBtn').onclick = wrapWith('[[', ']]');
-$('#input').addEventListener('keydown', e => {
+$('#cheatClose').onclick = () => showCheat(false);
+for (const q of ['#input', '#cheat']) $(q).addEventListener('keydown', e => {
   if (e.key !== 'Enter' || e.isComposing || e.shiftKey) return;
   if (e.ctrlKey || e.metaKey || !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); send(); }
 });
