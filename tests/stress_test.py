@@ -16,7 +16,7 @@ PLAY=r'''async([seed,moves])=>{
  const broken=()=>pick(['','no json','{"a":','null','[]','{}','{"changed":"maybe"}']);
  story.user.secret='SECRETXX hidden thing in the cellar';story.user.abilities='ABILXX';story.user.card='CARDXX, 30';story.director.on=true;story.director.pace='lively';settings.summaryEvery=6;settings.maxWords=60;
  if(beta){settings.lifeEvery=4;settings.memoryMax=12;settings.bondEvery=4;settings.learnAuto=false;story.user.powers=[readPower({name:'Pact',rules:'RULEXX',base:2})]}
- save();
+ save();if(typeof NET_WAIT!=='undefined')NET_WAIT=5;
  const maybe=f=>()=>ch(.06)?broken():f();
  R.scene=maybe(()=>ch(.3)?{changed:true,place:ch(.6)?'Place '+word():null,date:ch(.2)?pick(['Sunday, 11 September 1994','Monday, 12 September 1994','tomorrow','2 Oct']):null,time:pick(['11:00','15:30','late evening',null]),comes_along:some(),present:ch(.4)?[{name:pick([...names(),'New '+word()]),who:'guard'}]:[],leaves:ch(.2)?some():[],first_words_there:'',reacts:some()}:{changed:false,reacts:some()});
  R.char=maybe(()=>({intent:'wants '+word(),action:ch(.5)?'moves the '+word():'',speaks_to:'',spoken_points:ch(.8)?['I saw the '+word()+', friend.']:[],mood:'calm'}));
