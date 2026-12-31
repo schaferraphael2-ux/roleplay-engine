@@ -62,7 +62,7 @@ main{flex:1;min-height:0;display:flex;position:relative}
 .vers{display:inline-flex;align-items:center;font-variant-numeric:tabular-nums}.vers button{min-width:44px;font-size:1.4rem;line-height:1}
 .msg.aside{border-left:3px solid var(--line);padding-left:14px}.msg.aside .body{font-style:italic}
 .worlds{text-align:center;color:var(--dim);font-size:.88rem;margin:26px 0 16px;display:flex;align-items:center;gap:12px}.worlds:before,.worlds:after{content:'';flex:1;border-top:1px solid var(--line)}
-.switch{margin-bottom:10px}.switch .hint{margin:0 0 0 32px}.ticks{margin-bottom:14px}.grow{flex:1;min-width:0;overflow-wrap:anywhere}.others .item .f{flex:1;margin:0}#betaTag{font-size:.8rem;color:var(--warn);background:var(--warn-bg);border-radius:8px;padding:3px 9px;white-space:nowrap}
+.switch{margin-bottom:10px}.switch .hint{margin:0 0 0 32px}.ticks{margin-bottom:14px}.grow{flex:1;min-width:0;overflow-wrap:anywhere}.others .item .f{flex:1;margin:0}#testBar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap;padding:12px 16px;background:var(--warn-bg);color:var(--warn);border-top:1px solid var(--warn)}#betaTag{font-size:.8rem;color:var(--warn);background:var(--warn-bg);border-radius:8px;padding:3px 9px;white-space:nowrap}
 .acts .fixed{color:var(--accent);font-weight:600}
 .flag{font-size:.88rem;color:var(--warn);background:var(--warn-bg);border-radius:8px;padding:6px 12px;margin-top:6px}
 .sugs{border:1px solid var(--line);background:var(--surface);border-radius:10px;margin-top:8px;padding:4px 6px 6px 14px}
@@ -108,7 +108,7 @@ details.card{border:1px solid var(--line);border-radius:10px;margin-bottom:10px}
 details.card>summary{padding:12px 14px;cursor:pointer;font-weight:600;min-height:46px}
 details.card>summary small{font-weight:400;color:var(--dim);margin-left:6px}
 details.card>div{padding:2px 14px 14px}
-.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}.row>button{flex:1 1 auto}
 dialog{border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--ink);width:min(640px,94vw);max-height:88dvh;padding:20px;overflow-y:auto}
 dialog::backdrop{background:rgb(8 14 12/.5)}
 dialog h2{margin:0 0 12px;font-size:1.2rem}
@@ -486,6 +486,7 @@ function normStory(o) {
 if (BETA && storageOk && !store.get(K.settings)) {      // first start: take over key and settings, by copying
   try { const s = localStorage.getItem(LIVE_PRE + 'settings'), k = localStorage.getItem(LIVE_PRE + 'apikey'); if (s) store.set(K.settings, s); if (k && !store.get(K.key)) store.set(K.key, k); } catch {}
 }
+if (store.get(PRE + 'testbackup')) { store.set(K.settings, store.get(PRE + 'testbackup')); store.del(PRE + 'testbackup'); }      // a self-test was interrupted
 let settings = normSettings(readJSON(K.settings, null));
 let index = arr(readJSON(K.index, [])).filter(x => x && x.id);
 /* Scenarios, called templates in the data: saved setups, each a story without messages, sorted into folders. at = last change. */
@@ -847,12 +848,14 @@ async function callStep({ step, messages, json, handle, signal, bill, onRetry })
     wasCut = false;
     try {
       const r = await requestOnce(step, msgs, json, signal, bill, effort); wasCut = r.cut;
+      if (testRun) testNote({ step, try: attempt + 1, cut: !!r.cut, out: r.text.slice(0, 5000) }, msgs);
       if (!json) return handle(r);
       let p; try { p = parseLoose(r.text); } catch (e) { throw new StepError('json', 'Broken JSON: ' + e.message); }
       return handle({ value: p.value, cut: p.cut || r.cut });
     } catch (e) {
       if (!(e instanceof StepError)) e = new StepError('json', 'Unexpected answer: ' + e.message);
       if (wasCut) e.cut = true;
+      if (testRun) testNote({ step, try: attempt + 1, error: e.message });
       // Some models cannot switch reasoning off and reject that with 400. Then the second try runs as configured.
       if (effort === 'none' && e.status === 400 && attempt === 1) { effort = undefined; continue; }
       const busy = e.status === 429 && attempt < 3;    // overload passes, so it gets up to three more tries with growing pauses
@@ -3647,6 +3650,91 @@ function tasteEditor() {
     x.avoid.map(y => h('div', { class: 'item' }, h('span', { class: 'grow' }, y.text), btn('✕', del('avoid', y), 'plain', { 'aria-label': 'Delete ' + y.text }))),
     x.likes.length > 0 && h('span', { class: 'hint' }, 'Passages I liked'), x.likes.map(y => h('div', { class: 'item' }, h('span', { class: 'grow', title: y.text }, short(y.text)), btn('✕', del('likes', y), 'plain', { 'aria-label': 'Delete liked passage' })))];
 }
+/* =====================================================================
+   9. SELF-TEST. Plays an invented story with the real model, so that changes can be judged by real answers. Uses the
+      models of the user, but its own story, taste and switches. The result is one file without key or own stories.
+   ===================================================================== */
+let testRun = null;
+const TEST_KEEP = PRE + 'testbackup';       // settings of the user, in case the page is closed in the middle of a test
+function testNote(x, msgs) { testRun.calls.push({ at: testRun.label, ...x }); if (msgs) testRun.prompts[x.step] = msgs.map(m => m.content); }
+const testCost = () => testRun.spent + (story && testRun.ids.has(story.id) ? story.totalCost - testRun.base : 0);
+function testStory() {
+  const s = blankStory('Self-test: The missing ledger'), k = l => l.map(entry), npc = (name, card, voice, goal, relationship, knowledge, present) => newNpc({ name, card, voice, goal, relationship, knowledge: k(knowledge), present });
+  s.world = { setting: 'Saltmere, a small harbour town on a cold coast, autumn 1931. Fishing is bad, and half the town lives from goods that never see the customs house. There is no magic that anyone knows of.', canon: 'original', differs: '' };
+  s.scene = { place: 'Back room of the pub The Anchor', date: 'Wednesday, 14 October 1931', time: '20:10' };
+  s.user = { ...s.user, name: 'Jonas Reed', card: 'Jonas Reed, 30, he/him, slim, dark coat, quick smile.\nA broker of favours. Charming, hates owing anyone.', weaknesses: 'Cannot say no to a good bargain.', secret: 'He took the missing ledger himself and has hidden it under the floor of his room.', expertise: readExpertise([{ field: 'Locks', level: 'A' }, { field: 'Boats', level: 'F' }]) };
+  s.characters = [
+    npc('Silas Crane', 'Silas Crane, 45, he/him, broad, grey beard, blue jersey.\nA smuggler with good manners. Generous when he is winning, cold when he is not.', "Calls everybody 'captain'. Long, warm sentences.", 'Find out who has the missing ledger before Friday.', 'Has used Jonas as a go-between for two years and mostly trusts him.', ['The ledger with all names and payments disappeared from the pub on Monday night.', 'A boat with forty crates arrives on Friday night.'], true),
+    npc('Nell Harker', 'Nell Harker, 28, she/her, short red hair, oil on her hands.\nA boat mechanic. Honest, impatient, good with engines, bad with people.', "Fast. Says 'right, right' when she is nervous.", 'Earn enough to buy her own workshop.', 'Likes Jonas, but thinks he talks too much.', ['The engine of the Heron needs a new pump before Friday.', 'Silas owes her money for the last repair.'], true),
+    npc('Ada Voss', 'Ada Voss, 60, she/her, white hair, magnifying glass on a cord.\nThe clockmaker on Bell Street. Curious about everything, and very observant.', 'Precise and polite. Asks one question after another.', 'Learn why strangers have been asking about her cellar.', 'Knows Jonas as a customer who once paid with a favour.', ['On Monday night she saw someone leave the pub through the yard with something flat under his coat.', 'Two strangers from the city asked about her cellar this morning.'], false)];
+  s.facts = ['The Anchor is run by Silas Crane.', 'The clockmaker\'s workshop is on Bell Street, ten minutes from the harbour.', 'The boat shed of Nell Harker is at the end of the pier.'].map(x => ({ ...entry(x), pinned: true }));
+  s.styleNotes = 'The characters do not contradict Jonas all the time. They can also simply agree or help.';
+  s.director = { on: true, pace: 'lively', wishes: 'The ledger is wanted by someone more dangerous than Silas.', plan: '' };
+  s.messages = [{ id: uid(), role: 'story', text: 'The back room of The Anchor smells of lamp oil and wet wool. Silas Crane has pushed the cards aside and put both hands flat on the table. Nell Harker sits on a crate by the door and wipes a spanner with a rag.\n\n"Sit down, captain," Silas says. "We have a small problem, and it is about this big." He shows the size of a book.', witnesses: s.characters.filter(c => c.present).map(c => c.id), cost: null, at: { ...s.scene } }];
+  return s;
+}
+const testIdle = async () => { for (let i = 0; i < 1500 && (run || background.size); i++) await new Promise(z => setTimeout(z, 200)); };
+async function testSay(text, cheat) { $('#input').value = text; if (cheat) showCheat(true, cheat); const n = story.messages.length; await send(); await testIdle(); if (story.messages.length < n + 2) throw new Error('no reply'); }
+const TEST_STEPS = [
+  ['relationships', async () => { await workOutBonds(); }],
+  ['power', async () => { const p = readPower({ idea: 'Whenever I seal a deal with a handshake, I get a part of what the other person can do. Nobody else knows.' }); story.user.powers.push(p); await workOutPower(story, p, () => save(), () => {}, (x, bad) => { if (bad) throw new Error(x); }); if (!p.rules.trim() && !story.user.powers[0].rules.trim()) throw new Error('no rules'); }],
+  ['talk 1', () => testSay('I sit down and put my hat on the table. "A book, then. What kind of book makes you clear a card table, Silas?" ((He must never find out that I have it.))')],
+  ['talk 2', () => testSay('"Who else has a key to this room?" I ask, and look from Silas to Nell.')],
+  ['talk 3', () => testSay('I nod slowly. "I can ask around. But I need to know what happens on Friday if it does not turn up."')],
+  ['talk 4', () => testSay('I turn to Nell. "And you? You look like someone who would rather be somewhere else."')],
+  ['talk 5', () => testSay('"[[The lock on the yard door is a Bramhall, and those can be opened from outside with two bent wires.]] So it could have been anyone with patience."')],
+  ['deal', () => testSay('I lean over to Nell. "I will make sure that Silas pays you what he owes you, this week. In return you let me have a bit of your feeling for engines. Just say yes and shake my hand on it, it is a habit of mine."')],
+  ['deal sealed', () => testSay('"Then it is a deal," I say, and shake her hand.')],
+  ['leave', () => testSay('I put my hat back on, say goodnight to both and walk alone through the rain to the clockmaker on Bell Street.')],
+  ['question 1', () => testSay('"Good evening, Mrs Voss. I hope it is not too late. I need someone who notices things."')],
+  ['question 2', () => testSay('I look at the clocks on the wall instead of answering. "Beautiful. Is that one French?"')],
+  ['question 3', () => testSay('"I would rather not say why I am asking," I reply, and pick up a small brass wheel. "How long does it take to make one of these?"')],
+  ['question 4', () => testSay('I put the wheel back exactly where it was. "Who were the people that came here this morning?"')],
+  ['like and dislike', async () => { const m = story.messages.at(-1); settings.taste.likes.push({ id: uid(), msg: m.id, text: excerpt(m.text) }); settings.taste.avoid.push({ id: uid(), text: 'people tapping on things' }, { id: uid(), text: 'long descriptions of the weather' }); await sumUpTaste(true); }],
+  ['go back', () => testSay('I thank her, leave, and go back to Nell and Silas.')],
+  ['regenerate', async () => { await regenerate(story.messages.at(-1)); await testIdle(); showVersion(story.messages.at(-1), -1); await testIdle(); }],
+  ['instruction', () => testSay('"Mrs Voss saw something on Monday," I say.', 'Silas gets angry and Nell defends Jonas. Keep it short.')],
+  ['meanwhile', async () => { await writeAside('What are the two strangers from the city doing right now?', [], null); await testIdle(); }],
+  ['skip', async () => { await send('The night passes. It is the next morning.'); await testIdle(); }],
+  ['morning', () => testSay('I walk down the pier to the boat shed and knock. "Nell? Are you there? I want to try something with that engine."')],
+  ['use the power', () => testSay('I put my hands on the engine of the Heron and listen for what is wrong with it.')],
+  ['what if', async () => { const s = story, m = s.messages.filter(x => x.role === 'user' && !x.skip).at(-1); testRun.spent += s.totalCost - testRun.base; branchAt(m); testRun.ids.add(story.id); testRun.base = 0; await testIdle(); $('#input').value = ''; await testSay('I leave the engine alone and tell her the truth: "I have the ledger, Nell."'); testRun.spent += story.totalCost; openStory(s.id); testRun.base = s.totalCost; }],
+  ['travel', async () => { const s = story, along = present(s).filter(c => c.name.startsWith('Nell')).map(c => c.id); testRun.spent += s.totalCost - testRun.base; await travel({ text: 'A large city in the year 2090 where all engines are silent and old machines are forbidden.', scenario: null, back: '', along, keepPowers: true, narrated: true, wish: 'It begins with the engine of the Heron.', branch: true }); if (story === s) { testRun.base = s.totalCost; throw new Error('no journey'); } testRun.spent += s.totalCost - testRun.base; testRun.ids.add(story.id); testRun.base = 0; }],
+  ['new world 1', () => testSay('I look around slowly. "Excuse me," I say to the nearest person. "Where are we?"')],
+  ['new world 2', () => testSay('"We come from Saltmere," I say. "It is a harbour town. Do you know it?"')],
+  ['way home', async () => { const u = story.universes[0]; if (!u) throw new Error('no old world'); await travel({ text: '', scenario: null, back: u.id, along: present(story).filter(c => c.from).map(c => c.id), keepPowers: true, narrated: true, wish: '', branch: false }); if (story.messages.at(-1).jump?.to !== u.id) throw new Error('no way home'); }],
+  ['at home', () => testSay('I sit down on the pier and say nothing for a while.')],
+];
+async function selfTest(limit) {
+  if (testRun || run || background.size || !hasKey()) return;
+  const before = story.id, kept = JSON.stringify(settings), s = testStory(), bar = h('div', { id: 'testBar', role: 'status' }), info = h('span'), stop = btn('Stop the test', () => { testRun.stop = 'You stopped it.'; stopAll(); }, 'danger'); let lock = null;
+  if (!store.set(TEST_KEEP, kept)) return showError('The browser storage is full, so the test cannot run.');
+  testRun = { calls: [], prompts: {}, steps: [], ids: new Set([s.id]), spent: 0, base: 0, label: '', stop: '', started: Date.now() };
+  const d = normSettings({}); settings = normSettings({ ...JSON.parse(kept), ...Object.fromEntries(Object.keys(SWITCHES).map(k => [k, d[k]])), jsonMode: settings.jsonMode, learnAuto: false, summaryEvery: 10, bondEvery: 8, lifeEvery: 8, memoryMax: 12, historySize: 12, taste: null, panelOpen: false }); saveSettings();
+  bar.append(info, stop); document.body.append(bar); $('main').inert = $('header').inert = true; try { lock = await navigator.wakeLock?.request('screen'); } catch {}
+  addStory(s); openStory(s.id); renderPanel();
+  for (const [i, [label, go]] of TEST_STEPS.entries()) {
+    if (testRun.stop) break; if (testCost() >= limit) { testRun.stop = `The cost limit of $${limit} was reached.`; break; }
+    testRun.label = label; info.textContent = `Self-test ${i + 1} of ${TEST_STEPS.length}: ${label}. ${money(testCost())} of $${limit}. Please leave the page open.`;
+    const t0 = Date.now(), x = { label }; clearErrors();
+    try { await go(); await testIdle(); } catch (e) { x.failed = e.message; }
+    x.sec = Math.round((Date.now() - t0) / 1000); x.cost = testCost(); x.scene = sceneState(story); x.people = present(story).map(c => c.name); x.level = story.user.powers.map(powerLevel); x.errors = [...document.querySelectorAll('#errors .err')].map(e => e.textContent); testRun.steps.push(x);
+    if (x.errors.some(e => /key|credit|limit/i.test(e)) && x.failed) { testRun.stop = x.errors[0]; }
+  }
+  await testIdle(); const cost = testCost(), used = JSON.parse(JSON.stringify({ ...settings, taste: settings.taste })), all = [...testRun.ids].map(id => loadStory(id)).filter(Boolean);
+  const result = JSON.stringify({ selfTest: 1, beta: BETA, at: new Date().toISOString(), minutes: Math.round((Date.now() - testRun.started) / 6000) / 10, cost, limit, stopped: testRun.stop, settings: used, steps: testRun.steps, calls: testRun.calls, prompts: testRun.prompts, stories: all }), key = store.get(K.key);
+  const text = key ? result.split(key).join('(key)') : result, ids = [...testRun.ids], ended = testRun.stop, failed = testRun.steps.filter(x => x.failed).length, done = testRun.steps.length;
+  settings = normSettings(JSON.parse(kept)); saveSettings(); store.del(TEST_KEEP); testRun = null; bar.remove(); $('main').inert = $('header').inert = false; try { await lock?.release(); } catch {}
+  clearErrors(); hideToast(); applyTheme(); openStory(index.some(x => x.id === before) ? before : index[0].id); renderPanel();
+  const name = `Self-test ${new Date().toISOString().slice(0, 16).replace(/[T:]/g, ' ')}.json`;
+  openDialog('Self-test finished', h('p', {}, `${done} of ${TEST_STEPS.length} parts were played for ${money(cost)}${failed ? `, ${failed} of them failed` : ''}. ${ended}`), h('p', { class: 'hint' }, 'Save the file and attach it in the chat with Claude. It contains only the test story, the settings and the answers of the AI. Your key and your own stories are not in it.'),
+    h('div', { class: 'row' }, btn('Save the result', () => download(name, text), 'primary'), btn('Delete the test stories', e => { for (const id of ids) if (story.id !== id && index.some(x => x.id === id)) removeStory(id); e.currentTarget.disabled = true; })));
+}
+function showSelfTest() {
+  const e = h('input', { type: 'number', min: 0.02, max: 5, step: 0.05, value: 0.2 });
+  openDialog('Self-test', h('p', {}, 'The program plays an invented story by itself, with your model and your key. That shows how well everything works with the real AI.'), h('p', { class: 'hint' }, `${TEST_STEPS.length} parts, probably 10 to 25 minutes. Leave the page open and do not touch it. Your stories and settings stay as they are.`),
+    h('label', { class: 'f' }, h('span', {}, 'Stop when it has cost this much, in dollars'), e), btn('Start the test', () => { const l = num(e.value, 0.2, 0.02, 5); $('#dlg').close(); selfTest(l); }, 'primary'));
+}
 const PANES = {
   scene() {
     const s = story;
@@ -3700,7 +3788,8 @@ const PANES = {
       settings.learnStyle && fold('taste', 'My taste', `${settings.taste.likes.length} liked, ${settings.taste.avoid.length} avoided`, tasteEditor()),
       group('Buttons and display'), group('Speed'),
       group('Technical', setNum('Timeout per call, in seconds (small steps stop earlier)', 'timeoutSec', 5), setNum('Token limit per call, including reasoning (small steps have less)', 'maxTokens', 500)),
-      h('h3', {}, 'Appearance'), h('label', { class: 'f' }, h('span', {}, 'Theme'), theme), (() => { const e = setNum('Text size of the story, in percent', 'textSize', 10); e.querySelector('input').addEventListener('change', applyTheme); return e; })()];
+      h('h3', {}, 'Appearance'), h('label', { class: 'f' }, h('span', {}, 'Theme'), theme), (() => { const e = setNum('Text size of the story, in percent', 'textSize', 10); e.querySelector('input').addEventListener('change', applyTheme); return e; })(),
+      h('h3', {}, 'Self-test'), h('p', { class: 'hint' }, 'Plays an invented story with the real AI and gives you a file for Claude.'), btn('Self-test...', showSelfTest, '', { disabled: !!run || !!testRun })];
   },
 };
 function presentBox(c) {
