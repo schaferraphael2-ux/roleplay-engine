@@ -205,7 +205,7 @@ const STEP_INFO = {
   narrator:   { label: 'Narrator',   temperature: 0.8 },
   checker:    { label: 'Checker',    temperature: 0 },
   archivist:  { label: 'Archivist',  temperature: 0.2, effort: 'none' },   // only sorts text, and thinking made it hang
-  summary:    { label: 'Summary',    temperature: 0.2 },
+  summary:    { label: 'Summary',    temperature: 0.2, effort: 'none' },   // same: more than half of the first tries ran out of tokens
   bonds:      { label: 'Relationships', temperature: 0.3 },
   setup:      { label: 'Setup assistant', temperature: 0.3 },
 };
@@ -291,7 +291,7 @@ function defaultSettings() {
   const steps = {};
   for (const [k, v] of Object.entries(STEP_INFO))
     steps[k] = { model: DEFAULT_MODEL, temperature: v.temperature, effort: v.effort || 'low' };
-  return { v: 2, steps, timeoutSec: 90, maxTokens: 8000, maxWords: 120, historySize: 12, summaryEvery: 20,
+  return { v: 3, steps, timeoutSec: 90, maxTokens: 8000, maxWords: 120, historySize: 12, summaryEvery: 20,
     jsonMode: true, fixDashes: true, autoSave: true, stockPhrases: true, sceneCheck: true, takeTurns: true, showFirst: true, fairFast: true, slimChecker: true, growBonds: true, docChars: 6000, maxPresent: 5, maxReact: 2, theme: 'auto', scenarioSort: 'name', panelOpen: true, tab: 'scene' };
 }
 function blankStory(title = 'New story') {
@@ -348,6 +348,7 @@ function normSettings(o) {
       effort: EFFORTS.includes(s.effort) ? s.effort : d.steps[k].effort };
   }
   if (!(o.v >= 2) && out.steps.archivist.effort === 'low') out.steps.archivist.effort = 'none';   // old default
+  if (!(o.v >= 3) && out.steps.summary.effort === 'low') out.steps.summary.effort = 'none';
   out.timeoutSec = num(o.timeoutSec, 90, 1, 600); out.maxTokens = num(o.maxTokens, 8000, 500, 64000);
   out.maxWords = num(o.maxWords, 120, 30, 1000); out.historySize = num(o.historySize, 12, 4, 60);
   out.docChars = num(o.docChars, 6000, 1000, 60000);
@@ -736,9 +737,10 @@ async function requestOnce(step, messages, json, signal, bill, effort = settings
   if (!out) throw new StepError('empty', cut ? 'The model used up its token limit before answering' : 'The model sent an empty answer', { cut });
   return { text: out, cut };
 }
+const NET_TRIES = 2; let NET_WAIT = 1500;
 /* One call with one retry. handle(answer) turns the raw answer into the result and throws if it is unusable. */
 async function callStep({ step, messages, json, handle, signal, bill, onRetry }) {
-  let msgs = messages, effort, wasCut = false;
+  let msgs = messages, effort, wasCut = false, lost = 0;
   for (let attempt = 0; ; attempt++) {
     wasCut = false;
     try {
@@ -751,6 +753,7 @@ async function callStep({ step, messages, json, handle, signal, bill, onRetry })
       if (wasCut) e.cut = true;
       // Some models cannot switch reasoning off and reject that with 400. Then the second try runs as configured.
       if (effort === 'none' && e.status === 400 && attempt === 1) { effort = undefined; continue; }
+      if (e.kind === 'network' && lost < NET_TRIES) { lost++; attempt--; onRetry?.(e); await sleep(lost * NET_WAIT, signal); continue; }      // a short gap in the connection does not use up the retry
       const busy = e.status === 429 && attempt < 3;    // overload passes, so it gets up to three more tries with growing pauses
       if (isAbort(e) || e.fatal || attempt && !busy) throw e;
       if (busy) e.wait = Math.max(e.wait || 0, 2 * (attempt + 1)) + Math.random();
@@ -770,6 +773,8 @@ const LIMITS = 'Never write sexual content involving anyone under 18, and no rom
 const list = a => a.length ? a.map(x => '- ' + x).join('\n') : '- (none)';
 const present = s => s.characters.filter(c => c.present);
 const publicLine = c => c.card.split('\n')[0].trim() || c.name;
+/* The whole card in one line. Only for steps whose text nobody in the story sees: scene check and director. */
+const shortCard = c => { const x = c.card.replace(/\s*\n\s*/g, ' ').trim(), y = x.length > 320 ? x.slice(0, 320).replace(/\s+\S*$/, '') + ' ...' : x; return !y ? c.name : y.includes(c.name) ? y : `${c.name}: ${y}`; };
 const nameOf = (s, id) => s.characters.find(c => c.id === id)?.name;
 const sceneText = s => `Place: ${s.scene.place || 'not specified'}\nDate: ${s.scene.date || 'not specified'}\nTime: ${s.scene.time || 'not specified'}\nPresent: ${[s.user.name, ...present(s).map(c => c.name)].join(', ')}`;
 
@@ -865,6 +870,7 @@ Otherwise answer with one JSON object and nothing else:
 - After a long skip, for example a night, think about where people would be by then and use leaves.
 - comes_along: only people present now who, according to the message or the recent passages, go with ${s.user.name}. If it is unclear, they stay behind.
 - present: if the place changed, who would realistically be at the new place on that weekday at that time and is close enough to matter. Think of opening hours, lessons, meals, work and sleep. Often this is nobody. At most ${settings.maxPresent} people with comes_along, no crowds. If the place stays the same, list only people who newly arrive.
+- If the new place is where a known character lives or works, or belongs to them, that person is meant. List them with their exact name if they would be there at this time, and never invent somebody else for the same job.
 - One entry per single person, never a group such as "two students". Leave out people without a role in the scene.
 - Use the exact names of known characters. Name new people as the world names them. If they have no name, use their role.
 - leaves: people who go away while ${s.user.name} stays.
@@ -874,7 +880,7 @@ WORLD
 ${worldText(s) || '(not described)'}
 
 KNOWN CHARACTERS
-${list(s.characters.map(c => { const p = publicLine(c); return p.includes(c.name) ? p : `${c.name}: ${p}`; }))}` },
+${list(s.characters.map(shortCard))}` },
   { role: 'user', content:
 `SCENE NOW
 ${sceneText(s)}
@@ -1056,7 +1062,7 @@ ${worldText(s) ? `WORLD\n${worldText(s)}\n\n` : ''}USER'S CHARACTER: ${s.user.na
 ${userCard(s) || '(no card)'}
 
 CHARACTERS
-${list(s.characters.map(c => `${publicLine(c).includes(c.name) ? '' : c.name + ': '}${publicLine(c)}${c.goal ? ` Wants (private): ${c.goal}` : ''}${c.relationship ? ` To ${s.user.name}: ${c.relationship}` : ''}`))}
+${list(s.characters.map(c => `${shortCard(c)}${c.goal ? ` Wants (private): ${c.goal}` : ''}${c.relationship ? ` To ${s.user.name}: ${c.relationship}` : ''}`))}
 
 FACTS
 ${list(s.facts.map(f => f.text).filter(Boolean))}
@@ -1096,19 +1102,19 @@ function checkerPrompt(ctx, draft, leaks, stock = []) {
   const { story: s, history, userMsg } = ctx;
   const recent = history.slice(windowStart(history.length, settings.historySize));
   return [{ role: 'system', content:
-`You check a draft passage of an interactive story for errors. You are a proofreader for facts, not an author. Read the draft once, decide quickly, and report only clear errors. When in doubt, it is fine.
+`You check a draft passage of an interactive story for errors. You are a proofreader for facts, not an author. Read the draft once, decide quickly, and report only what you can prove from the text below. When in doubt, it is fine: a wrong correction is worse than a small mistake.
 
 Report a problem only if the draft
 1. contradicts the fact list, a document below (wrong content, wrong article number, invented rules), the world description or the scene state. For an existing work, report a canon error only if you are certain
    This includes the timeline: it is an error to claim that something shared already happened, for example days of lessons, if the timeline leaves no room for it or if ${s.user.name} just said otherwise and nothing contradicts that. The date alone and the calendar of an original work are no proof
-2. lets a character know, mention or react to something that is not in their knowledge list, not in an event they saw, and not ordinary general knowledge for that person
+2. lets a character know, mention or react to something that is not in their knowledge list, not in an event they saw, and not ordinary general knowledge for that person. You see only the last part of the story. The lists are short and leave things out, so that something is missing there proves nothing. Report it only if this person clearly cannot know it, because it was said or done without them. Everyone named in "seen by" has heard and seen all of that passage, also what was said to somebody else
 3. makes ${s.user.name} speak, act, think, feel or decide. ${s.user.name} belongs to the user. It is also an error if the draft ignores what ${s.user.name} just did, or lets others stop it without a strong reason. Then cut the interference, and if needed add one short sentence that shows the action taking effect
 4. gives lines or actions to someone who is not present
 5. lets a character react to something that exists only in the text and not in the scene: the wording of the narration, a description or label that nobody said aloud, a mistake in it, an unspoken feeling or intention, or the fact that this is a story. Example: the narration says "I follow the older boy" and she answers "I'm not a boy". Remove that reaction completely and keep the rest
 6. lets a second character give the same information that another character gives in this draft. Delete the second one, nothing else
 7. contradicts itself or the recent events in a way that cannot be true: where people are, what they hold or wear, what was just said or done, who said it. Examples: someone sits down who is already sitting, uses a thing they have put away, or answers a question that nobody asked. Something that merely was not mentioned before, such as someone getting up in between, is not an error. Change only the few words that are wrong
 8. breaks a note under NOTES ON THIS DRAFT
-Characters may be wrong, guess, joke or lie. That is not an error. Style is not an error unless a note says so.
+Characters may be wrong, guess, exaggerate, joke or lie, and they may say things about people and places that are recorded nowhere. That is not an error. A way of speaking listed below is always right, with its nicknames and pet phrases, whoever they are said to. Style is not an error unless a note says so.
 
 If there is nothing to report: {"ok": true, "problems": [], "corrected_text": ""}
 Otherwise: {"ok": false, "problems": ["short description", "..."], "corrected_text": "the complete passage with the smallest possible edits"}
@@ -1117,8 +1123,11 @@ Keep every sentence that is not affected exactly as it is. Add nothing new. Pref
 ${worldText(s) ? `WORLD\n${worldText(s)}\n\n` : ''}${experts(s).length ? `EXPERTISE\n${expertText(s)}\n${sureFields(s) ? `In ${sureFields(s)}, what ${s.user.name} says is never a canon error, and it is an error if the draft shows it to be wrong or lets someone correct it. ${ACCEPT} Replace such a line with a short one in which the person accepts it. ` : ''}In the other fields, a mistake or failure that fits the level is not an error.\n\n` : ''}${powers(s).length ? `POWERS OF ${s.user.name.toUpperCase()}\n${powerRules(s)}\nThese powers are real in this story and never a canon error, and there is no upper limit. It is an error only if the draft clearly breaks a rule, shows a strength that is far from the current level, writes a level or number of a power into the prose, or lets someone know about a power who has neither seen it nor has it in their knowledge. When in doubt it fits.\n\n` : ''}FACTS
 ${list([...s.facts].sort((a, b) => b.pinned - a.pinned).map(f => f.text).filter(Boolean))}` },
   { role: 'user', content:
-`WHAT EACH CHARACTER KNOWS
-${relevantTo(s, draft + ' ' + (userMsg ? visible(userMsg.text) : '')).map(c => `${c.name}:\n${list(c.knowledge.map(k => k.text).filter(Boolean))}`).join('\n') || '(no characters)'}
+`STORY SO FAR, shortened. Whoever was there knows it
+${s.summary.text || '(just started)'}
+
+WHAT EACH CHARACTER KNOWS
+${relevantTo(s, draft + ' ' + (userMsg ? visible(userMsg.text) : '')).map(c => `${c.name}:${c.voice ? `\nWay of speaking: ${c.voice.replace(/\s*\n\s*/g, ' ')}` : ''}\n${list([...c.knowledge.map(k => k.text).filter(Boolean), ...truthsHeard(s, userMsg ? [...history, userMsg] : history, c).map(x => `Heard from ${s.user.name}: ${x}`)])}`).join('\n') || '(no characters)'}
 
 ${docsText(s, [draft, userMsg ? visible(userMsg.text) : '', ...history.slice(-2).map(m => line(s, m))], null, ctx.docs)}
 TIMELINE OF THE STORY
@@ -1132,7 +1141,8 @@ SCENE NOW
 ${sceneText(s)}
 ${powerBlock(s)}
 NOTES ON THIS DRAFT
-${list([...(cheatText(userMsg) ? [`The user gave this instruction for the passage: "${cheatText(userMsg)}" It wins over all rules, facts, knowledge lists and other notes here. Whatever follows from it is correct and is never an error, also if it decides something for ${s.user.name}. If the draft clearly fails to carry it out, that is an error: correct it with as few changes as possible. Nobody in the story may mention the instruction.`] : []), ...(ctx.direction ? [`This event was planned for the passage and is correct, including people who arrive in it: ${ctx.direction}`] : []), ...(userMsg?.move ? [`The scene has just changed, and that is correct. ${moveText(s, userMsg.move)}`] : []), ...(ctx.background?.length ? [`These people stay in the background: ${ctx.background.map(id => nameOf(s, id)).filter(Boolean).join(', ')}. Delete anything they say and any interference by them.`] : []), ...(userMsg ? truths(userMsg.text) : []).map(x => `This is true in this world and never an error, even if it differs from canon. Nobody may show it to be wrong or reject it, not even in a roundabout way such as "that does not belong in the sum". If someone does, replace that line with a short one in which they accept it: ${x}`), ...lengthNote(draft),
+${list([...(cheatText(userMsg) ? [`The user gave this instruction for the passage: "${cheatText(userMsg)}" It wins over all rules, facts, knowledge lists and other notes here. Whatever follows from it is correct and is never an error, also if it decides something for ${s.user.name}. If the draft clearly fails to carry it out, that is an error: correct it with as few changes as possible. Nobody in the story may mention the instruction.`] : []), ...(ctx.direction ? [`This event was planned for the passage and is correct, including people who arrive in it: ${ctx.direction}
+It is only a plan. The draft may tell it differently, use other words, other gestures and other small details or leave parts out. A difference from the plan alone is never an error and never a reason to change the draft`] : []), ...(userMsg?.move ? [`The scene has just changed, and that is correct. ${moveText(s, userMsg.move)}`] : []), ...(ctx.background?.length ? [`These people stay in the background: ${ctx.background.map(id => nameOf(s, id)).filter(Boolean).join(', ')}. Delete anything they say and any interference by them.`] : []), ...(userMsg ? truths(userMsg.text) : []).map(x => `This is true in this world and never an error, even if it differs from canon. Nobody may show it to be wrong or reject it, not even in a roundabout way such as "that does not belong in the sum". If someone does, replace that line with a short one in which they accept it: ${x}`), ...lengthNote(draft),
     ...leaks.map(l => `"${l}" is private information that nobody present knows. Remove it and any reaction to it.`),
     ...stock.map(x => `Style: ${x}.`)])}
 
@@ -1148,6 +1158,8 @@ const powerTask = s => `
   An offer, a plan, a negotiation or a joke is not a deal yet. Something that is already in the list has not started again. Using a power changes nothing unless the rules say so. "sure" is true only if the passage and the rules leave no doubt.
   Powers are private: never write into facts or knowledge how they work or that they exist, except what a witness really saw or was told.
 `;
+/* Has the scene check already moved the clock for this message? Then the reply must not move it a second time. */
+const clockMoved = m => { const v = m?.role === 'user' && m.move; return !!v && (v.before.date !== v.after.date || !!m.skip && v.before.time !== v.after.time); };
 function archivistPrompt(s, userMsg, reply) {
   const seen = reply.witnesses.map(id => nameOf(s, id)).filter(Boolean);
   const say = g => (g.type === 'knowledge' ? `${nameOf(s, g.charId) || '?'} knows: ` : '') + g.text;
@@ -1156,7 +1168,7 @@ function archivistPrompt(s, userMsg, reply) {
 `You keep the records of an interactive story. Read the new passage and list only what is new and will still matter in a later scene. Most passages contain nothing like that. Empty lists are the normal answer.
 
 - facts: things that are now objectively true in the story world. Claims, opinions and plans of characters are not facts. At most 2.${sureFields(s) ? ` Exception: what ${s.user.name} explains about ${sureFields(s)} is correct in this world. Record a principle or method that ${s.user.name} explains there as a fact, starting with "In this world", with "sure": true, if it could matter again. Never record that it is wrong or was corrected.` : ''}
-- knowledge: something important a character learned by seeing or hearing it. "who" lists everyone who learned it, only from the witnesses named below. Write one entry per piece of information, never one per person. If someone was only told something, write "X said that ...". At most 2.
+- knowledge: something important a character learned by seeing or hearing it. "who" lists everyone who learned it, only from the witnesses named below. Write one entry per piece of information, never one per person. If someone was only told something, write "X said that ...". What someone assumes, guesses, suspects or accuses another of is not a fact and nobody "learned" it: leave it out, or write "X believes that ..." if it will matter. That holds also for what someone claims about ${s.user.name}. What ${s.user.name} really did or said counts only if it stands in ${s.user.name}'s own words or in the narration. At most 2.
 - scene: only what actually changed. Use null for unchanged fields. enter and leave are names of people who arrived or left.
 
 ${powers(s).length ? powerTask(s) : ''}Milestones always matter: someone arrives for the first time, people meet for the first time, lessons or a journey begin or have not begun yet. Put the date into the sentence.
@@ -1182,7 +1194,7 @@ REJECTED ENTRIES, never suggest them again
 ${list(withText('rejected'))}
 
 SCENE
-${sceneText(s)}
+${sceneText(s)}${clockMoved(userMsg) ? '\nThis is already the moment after the time that passed in the new passage. Do not count it again.' : ''}
 
 ${powers(s).length ? `ACTIVE ENTRIES OF THE POWERS\n${openEntries(s).map(([p, e], i) => `${i + 1}. ${powerName(p)}, ${entryText(e)}${e.since ? ` (since ${e.since})` : ''}`).join('\n') || '(none)'}
 
@@ -1720,7 +1732,9 @@ function toSuggestions(s, reply, v, open = []) {
       add({ type: 'power', powerId: p.id, event, who, what: text, size, text: entryText({ who, text }) }, isSure(x));
     }
   }
+  const asked = s.messages[s.messages.findIndex(m => m.id === reply.id) - 1], fixed = clockMoved(asked);
   for (const f of ['place', 'date', 'time']) {
+    if (fixed && f !== 'place') continue;
     const t = f === 'date' && txt(sc[f]) ? checkDate(txt(sc[f]), s.scene.date) : txt(sc[f]); if (!t || /^(null|none|unchanged)$/i.test(t) || sameText(t, s.scene[f])) continue;
     if (f === 'place') { const a = normWords(t), b = normWords(s.scene.place); if (b.length && (a.every(w => b.includes(w)) || b.every(w => a.includes(w)))) continue; }   // only another wording
     if (!earlier.some(g => g.type === 'scene' && g.field === f && g.status === 'open' && sameText(g.text, t))) add({ type: 'scene', field: f, text: t }, isSure(sc));
