@@ -293,6 +293,7 @@ const SWITCHES = {
   useArchivist: [true, 'Memory', 'Archivist', 'Off: nothing new is recorded after a reply, also no deals.'],
   saveFacts:    [true, 'Memory', 'Record facts', ''],
   saveKnowledge:[true, 'Memory', 'Record what characters learn', ''],
+  updateOld:    [true, 'Memory', 'Update entries that are over', 'When the crate has been sold, "has to sell the crate" becomes "has sold the crate", for everyone who saw it. With Undo.'],
   saveScene:    [true, 'Memory', 'Record scene changes that happen in a reply', ''],
   suggestPeople:[true, 'Memory', 'Suggest new characters who appear in a reply', ''],
   knowPeople:   [true, 'Memory', 'Recognise people and learn their real names', 'When the "man in the tracksuit" turns out to be Victor Ruiz, he is renamed and keeps everything else. Nicknames are remembered too. With Undo.'],
@@ -446,7 +447,7 @@ function normStory(o) {
   const facts = l => arr(l).map(f => ({ ...ent(f), pinned: !!f?.pinned }));
   s.world = world(o.world); s.documents = docs(o.documents); s.facts = facts(o.facts);
   const person = c => ({ id: id(c), name: str(c.name) || 'Unnamed',
-    card: str(c.card).replace(OLD_VOICE, NEW_VOICE), voice: str(c.voice), goal: str(c.goal), relationship: str(c.relationship), bonds: arr(c.bonds).filter(b => b && typeof b === 'object' && b.to).map(b => ({ to: str(b.to), text: str(b.text) })), knowledge: arr(c.knowledge).map(ent), present: !!c.present, ...(c.from ? { from: str(c.from) } : {}), ...(c.quiet ? { quiet: true } : {}), ...(arr(c.aliases).length ? { aliases: arr(c.aliases).map(str).filter(Boolean).slice(-8) } : {}), ...(Array.isArray(c.heard) ? { heard: c.heard.map(str) } : {}) });
+    card: str(c.card).replace(OLD_VOICE, NEW_VOICE), voice: str(c.voice), goal: str(c.goal), relationship: str(c.relationship), bonds: arr(c.bonds).filter(b => b && typeof b === 'object' && b.to).map(b => ({ to: str(b.to), text: str(b.text) })), knowledge: arr(c.knowledge).map(ent), present: !!c.present, ...(c.from ? { from: str(c.from) } : {}), ...(c.quiet ? { quiet: true } : {}), ...(arr(c.aliases).length ? { aliases: arr(c.aliases).map(str).filter(Boolean).slice(-8) } : {}), ...(Array.isArray(c.heard) ? { heard: c.heard.map(str) } : {}), ...(c.goalDone ? { goalDone: str(c.goalDone) } : {}) });
   s.characters = arr(o.characters).filter(c => c && typeof c === 'object').map(person);
   s.user = { name: str(o.user?.name) || 'You', card: str(o.user?.card), abilities: str(o.user?.abilities), weaknesses: str(o.user?.weaknesses), secret: str(o.user?.secret), expertise: readExpertise(o.user?.expertise), powers: readPowers(o.user?.powers) };
   s.scene = { place: str(o.scene?.place), date: str(o.scene?.date).replace(/[\s,]+$/, ''), time: str(o.scene?.time).replace(/[\s,]+$/, '') };
@@ -1353,7 +1354,14 @@ const powerTask = s => `
 `;
 /* Has the scene check already moved the clock for this message? Then the reply must not move it a second time. */
 const clockMoved = m => { const v = m?.role === 'user' && m.move; return !!v && (v.before.date !== v.after.date || !!m.skip && v.before.time !== v.after.time); };
-function archivistPrompt(s, userMsg, reply) {
+/* Numbers for the entries the archivist may correct: facts, and what the witnesses know. */
+function entryRefs(s, reply) {
+  const ref = new Map(), by = new Map(); let f = 0, k = 0; const give = (id, x, e) => { ref.set(id, x); by.set(e, id); };
+  for (const x of s.facts) if (x.text) give('F' + ++f, { ref: x.id, old: x.text, pinned: !!x.pinned }, x.id);
+  for (const c of s.characters) if (reply.witnesses.includes(c.id)) for (const x of c.knowledge) if (x.text && !x.life) give('K' + ++k, { charId: c.id, ref: x.id, old: x.text }, x.id);
+  return { ref, tag: x => settings.updateOld && by.has(x.id) ? by.get(x.id) + ' ' : '' };
+}
+function archivistPrompt(s, userMsg, reply, refs = entryRefs(s, reply)) {
   const seen = reply.witnesses.map(id => nameOf(s, id)).filter(Boolean);
   const say = g => (g.type === 'knowledge' ? `${nameOf(s, g.charId) || '?'} knows: ` : '') + g.text;
   const withText = st => s.suggestions.filter(g => g.status === st && (g.type === 'fact' || g.type === 'knowledge')).slice(-30).map(say);
@@ -1362,7 +1370,8 @@ function archivistPrompt(s, userMsg, reply) {
 
 - facts: things that are now objectively true in the story world. Claims, opinions and plans of characters are not facts. At most 2.${sureFields(s) ? ` Exception: what ${s.user.name} explains about ${sureFields(s)} is correct in this world. Record a principle or method that ${s.user.name} explains there as a fact, starting with "In this world", with "sure": true, if it could matter again. Never record that it is wrong or was corrected.` : ''}
 - knowledge: something a character would still need weeks from now: a secret, a promise, an appointment, a debt, a discovery, a name, a decision, something that changes how they see someone. Ask yourself whether they would tell a friend about it next week. Not the course of a conversation: no questions, refusals, remarks, opinions, offers in a running negotiation or single moves of a fight. Everyone remembers the latest events anyway. Only the result counts. "who" lists everyone who learned it, only from the witnesses named below. Write one entry per piece of information, never one per person. If someone was only told something, write "X said that ...". What someone assumes, guesses, suspects or accuses another of is not a fact and nobody "learned" it: leave it out, or write "X believes that ..." if it will matter. That holds also for what someone claims about ${s.user.name}. What ${s.user.name} really did or said counts only if it stands in ${s.user.name}'s own words or in the narration. Usually none, at most 2.
-- scene: only what actually changed. Use null for unchanged fields. enter and leave are names of people who arrived or left.
+${settings.updateOld ? `- updates: entries from EXISTING FACTS and EXISTING KNOWLEDGE that the new passage has made out of date: something was handed over, sold, paid, said or done that was still to come, a promise was kept, a plan was carried out or dropped, an object or a person is somewhere else now, a condition is over. Go through the numbered entries and compare. "ids": the numbers of all entries this concerns, also the same thing with several people. "text": the entry as it is right now, with the result, for example "Rico sold the crate to Tasha for fifteen hundred" instead of "Rico has to get rid of the crate". Leave "text" empty if nothing of it is worth remembering. Keep whatever else the entry says and is still true. An entry about something that simply happened in the past stays as it is. Do not record the same result again under facts or knowledge. Usually empty, at most 4.
+${settings.growGoals ? '- goals_done: names of witnesses whose goal, listed with them below, has just been reached or become impossible. Usually empty.\n' : ''}` : ''}- scene: only what actually changed. Use null for unchanged fields. enter and leave are names of people who arrived or left.
 - KNOWN PEOPLE lists everyone the story knows. Always use exactly the name that stands there, also if the passage uses a nickname, a title, only a first or last name, or another description. Judge by who is meant, not by similar spelling: Tasha and Natasha may be two people, Bill and William may be one. Put somebody new into enter only if nobody from that list can be meant.
 ${settings.knowPeople ? `- people: only if the passage shows something new about what somebody is called or who they are. Usually empty. "who": the name from KNOWN PEOPLE. "name": the new name, without explanations. "kind": "real" if the list has only a description, a nickname or a part of the name and this is what they are really called, "called" if somebody uses another name or a nickname for them. "same_as": if it turns out that they are another person from the list, that person's exact name, otherwise empty. The name has to belong to this person themselves: if a man says who his boss is, that is the boss's name and not his. If the name could be a lie or it is not clear whose it is, "sure" is false.
 ` : ''}
@@ -1374,16 +1383,16 @@ Write short, neutral, complete sentences with names instead of pronouns. Do not 
 Give "sure": true when the passage states it plainly. Give "sure": false when it is implied, ambiguous, possibly a joke or a lie, or when it contradicts an existing entry.
 
 Answer with one JSON object and nothing else:
-{"facts": [{"text": "...", "sure": true}], "knowledge": [{"who": ["Character name"], "text": "...", "sure": true}], "scene": {"place": null, "date": null, "time": null, "enter": [], "leave": [], "sure": true}${settings.knowPeople ? ', "people": [{"who": "...", "name": "...", "kind": "real", "same_as": "", "sure": true}]' : ''}${powers(s).length ? ', "powers": [{"power": "...", "event": "start", "entry": null, "who": "", "what": "...", "size": "small", "sure": true}]' : ''}}
+{"facts": [{"text": "...", "sure": true}], "knowledge": [{"who": ["Character name"], "text": "...", "sure": true}]${settings.updateOld ? `, "updates": [{"ids": ["K2"], "text": "...", "sure": true}]${settings.growGoals ? ', "goals_done": []' : ''}` : ''}, "scene": {"place": null, "date": null, "time": null, "enter": [], "leave": [], "sure": true}${settings.knowPeople ? ', "people": [{"who": "...", "name": "...", "kind": "real", "same_as": "", "sure": true}]' : ''}${powers(s).length ? ', "powers": [{"power": "...", "event": "start", "entry": null, "who": "", "what": "...", "size": "small", "sure": true}]' : ''}}
 ${powers(s).length ? `\nPOWERS OF ${s.user.name.toUpperCase()}\n${powerRules(s)}\n` : ''}
 EXISTING FACTS
-${list(s.facts.map(f => f.text).filter(Boolean))}` },
+${list(s.facts.filter(f => f.text).map(f => refs.tag(f) + f.text))}` },
   { role: 'user', content:
 `KNOWN PEOPLE
 ${list(knownPeople(s, reply.witnesses))}
 
 EXISTING KNOWLEDGE
-${s.characters.filter(c => reply.witnesses.includes(c.id)).map(c => `${c.name}:\n${list(c.knowledge.map(k => k.text).filter(Boolean))}`).join('\n') || '(no witnesses)'}
+${s.characters.filter(c => reply.witnesses.includes(c.id)).map(c => `${c.name}${settings.updateOld && settings.growGoals && c.goal.trim() ? ` (goal: ${c.goal.trim()})` : ''}:\n${list(c.knowledge.filter(k => k.text).map(k => refs.tag(k) + k.text))}`).join('\n') || '(no witnesses)'}
 
 ${s.documents.length ? `DOCUMENTS, already stored. Never record what is written in them, only what people do with them\n${list(s.documents.map(d => d.title).filter(Boolean))}\n\n` : ''}OPEN ENTRIES, waiting for the user
 ${list(withText('open'))}
@@ -1445,7 +1454,7 @@ ${more?.length ? `PEOPLE, and how ${c.name} stands with them so far
 ${list(more.slice(0, 12).map(x => `${x.name} (${publicLine(x)}): ${bondWith(c, x.id) || '(not recorded)'}`))}
 
 ` : ''}GOAL SO FAR
-${c.goal || '(none)'}
+${c.goal || '(none)'}${c.goalDone ? '\nIt seems to have been reached or become impossible. If that is so, give the new goal that follows from the events.' : ''}
 
 WHAT ${c.name} KNOWS
 ${list(c.knowledge.map(k => k.text).filter(Boolean))}
@@ -2070,7 +2079,7 @@ function showVersion(m, step) {
     if (e && where && !there) where.push(e); else if (there && g.type === 'power' && POWER_ENDS[g.event]) there.state = g.event;
     if (g.type === 'bond' && g.status === 'accepted' && c && bondGet(c, g) === g.prev) bondSet(c, g, g.text);
     if (g.type === 'tidy' && g.status === 'accepted') swapEntries(s, g, g.old, g.entries);
-    s.suggestions.push(g); if (g.type === 'name' && g.status === 'accepted') { g.status = 'open'; acceptSuggestion(s, g); }
+    s.suggestions.push(g); if ((g.type === 'name' || g.type === 'update') && g.status === 'accepted') { g.status = 'open'; acceptSuggestion(s, g); }
   }
   for (const f of ['place', 'date', 'time']) s.scene[f] = v.scene[f];
   for (const c of s.characters) c.present = v.scene.present.includes(c.id);
@@ -2093,6 +2102,7 @@ function forget(s, m) {
   for (const g of s.suggestions.filter(g => g.msgId === m.id).reverse()) if (g.status === 'accepted') { undoSuggestion(s, g); n++; }
   s.suggestions = s.suggestions.filter(g => g.msgId !== m.id);
   for (const x of s.messages) if (x.bonded) for (const k of Object.keys(x.bonded)) if (x.bonded[k] === m.id) delete x.bonded[k];
+  for (const c of s.characters) if (c.goalDone === m.id) delete c.goalDone;
   if (m.jump) undoJump(s, m.jump);
   if (s === story && (n || m.jump)) renderPane();
   return n;
@@ -2121,14 +2131,14 @@ async function runBackground(s, userMsg, reply) {
 }
 async function runArchivist(s, userMsg, reply, signal, bill) {
   if (!settings.useArchivist || !settings.saveFacts && !settings.saveKnowledge && !settings.saveScene && !settings.suggestPeople && !powers(s).length) return;
-  const p = track(null, 'archivist'), first = { ...reply }, scene = JSON.stringify(sceneState(s)), open = openEntries(s).map(x => x[1].id);
+  const p = track(null, 'archivist'), first = { ...reply }, scene = JSON.stringify(sceneState(s)), open = openEntries(s).map(x => x[1].id), refs = entryRefs(s, reply);
   try {
-    const v = await callStep({ step: 'archivist', json: true, signal, bill: bill('archivist'), onRetry: p.retry, messages: archivistPrompt(s, userMsg, reply),
+    const v = await callStep({ step: 'archivist', json: true, signal, bill: bill('archivist'), onRetry: p.retry, messages: archivistPrompt(s, userMsg, reply, refs),
       handle: ({ value }) => { if (!('facts' in value || 'knowledge' in value || 'scene' in value || 'powers' in value || 'people' in value)) throw new StepError('json', 'The answer had none of the expected fields'); return value; } });
     if (s.messages.some(m => m.id === first.id && m.text === first.text)) {
       if (reply.aside) { v.scene = null; v.powers = []; v.people = []; }
       if (JSON.stringify(sceneState(s)) !== scene) v.scene = null;     // the story has moved on, so this scene is out of date
-      const found = toSuggestions(s, reply, v, open); s.suggestions.push(...found);
+      const found = toSuggestions(s, reply, v, open, refs.ref); s.suggestions.push(...found);
       // Clear cases are saved directly. New characters always need a yes, because each one adds an API call per turn.
       if (settings.autoSave) for (const g of found) if (g.sure && g.type !== 'newchar') { acceptSuggestion(s, g); g.auto = true; }
       s.messages.find(m => m.id === first.id).filed = true;
@@ -2176,6 +2186,7 @@ function tidyPrompt(s, c, l) {
 
 - At most ${most} entries, each one or two short sentences. Merge what belongs together, for example everything about one person, one deal or one event.
 - Keep what can matter again: secrets, promises, appointments with their date, debts, discoveries, who did what to whom, names, injuries, who has an important object now, open questions.
+- A plan, an offer or a task that has been carried out since then becomes its result, or goes. Never leave it as if it were still to come.
 - Drop what is over and has no consequences: remarks, steps of a conversation or a fight, offers that were replaced by a result.
 - If entries contradict each other, the later one is right.
 - Add nothing and interpret nothing. "X said that ..." stays a statement of X and does not become a fact. Use names instead of pronouns, and the language of the entries.
@@ -2201,14 +2212,14 @@ function swapEntries(s, g, out, into) {
   const rest = l.filter(x => !ids.has(x.id)), n = l.slice(0, at).filter(x => !ids.has(x.id)).length; rest.splice(n, 0, ...copy(into).map(x => g.charId ? x : { pinned: false, ...x }));
   if (c) c.knowledge = rest; else s.facts = rest;
 }
-function toSuggestions(s, reply, v, open = []) {
+function toSuggestions(s, reply, v, open = [], refs = new Map()) {
   if (!settings.saveFacts) v.facts = []; if (!settings.saveKnowledge) v.knowledge = [];
   const out = [], sc = v.scene && typeof v.scene === 'object' ? v.scene : {};
   const isSure = x => x && typeof x === 'object' && (x.sure === true || str(x.sure).toLowerCase() === 'true');
   const add = (o, sure) => out.push({ id: uid(), msgId: reply.id, status: 'open', sure: !!sure, ...o });
   const txt = x => (x && typeof x === 'object' ? str(x.text || x.fact) : str(x)).trim();
   const earlier = [...s.suggestions];          // open, saved and rejected ones all count as already known
-  const known = (type, charId, t, stored) => stored.some(x => similar(x.text, t))
+  const known = (type, charId, t, stored) => stored.some(x => similar(x.text, t)) || fresh.some(x => x[0] === charId && similar(x[1], t))
     || [...earlier, ...out].some(g => g.type === type && g.charId === charId && g.status !== 'accepted' && similar(g.text, t));
   const renamed = [], find = name => findChar(s, name) || renamed.find(x => sameText(x[0], name))?.[1] || null;
   if (settings.knowPeople) for (const x of arr(v.people)) if (x && typeof x === 'object') {
@@ -2222,6 +2233,15 @@ function toSuggestions(s, reply, v, open = []) {
     // A proper name is only replaced without asking if the new one is the longer form of it.
     if (isDescription(c.name) || !normWords(name).every(w => normWords(c.name).includes(w))) add({ type: 'name', field: real ? 'name' : 'alias', charId: c.id, old: c.name, text: name }, sure && (!real || longer || isDescription(c.name)));
   }
+  const fresh = [];
+  if (settings.updateOld) for (const x of arr(v.updates).slice(0, 6)) if (x && typeof x === 'object') for (const id of arr(x.ids ?? x.id)) {
+    const o = refs.get(str(id).trim().toUpperCase()), text = str(x.text).trim(), l = o && (o.charId ? s.characters.find(c => c.id === o.charId)?.knowledge : s.facts), e = l?.find(y => y.id === o.ref);
+    if (!e || e.text !== o.old || text === e.text || out.some(g => g.type === 'update' && g.refId === e.id) || earlier.some(g => g.type === 'update' && g.refId === e.id && g.text === text && g.status !== 'accepted')) continue;
+    if (!(o.charId ? settings.saveKnowledge : settings.saveFacts)) continue;
+    const c = o.charId && s.characters.find(y => y.id === o.charId), now = c ? hideNames(s, c, text, [c.card, ...c.knowledge.map(y => y.text), reply.text].join('\n')) : text; if (now) fresh.push([c?.id, now]);
+    add({ type: 'update', ...(c ? { charId: c.id } : {}), refId: e.id, old: e.text, text: now }, isSure(x) && !o.pinned);       // what the user pinned is only changed after a yes
+  }
+  if (settings.updateOld && settings.growGoals) for (const x of arr(v.goals_done)) { const c = find(str(x?.name ?? x)); if (c && c.goal.trim() && reply.witnesses.includes(c.id)) c.goalDone = reply.id; }
   for (const f of arr(v.facts)) { const t = txt(f); if (t && !known('fact', undefined, t, s.facts)) add({ type: 'fact', text: t }, isSure(f)); }
   const kn = [];                               // accepts [{who, text, sure}] and {"Name": ["..."]}
   if (Array.isArray(v.knowledge)) for (const k of v.knowledge) { if (k && typeof k === 'object') for (const w of arr(k.who || k.character || k.name)) kn.push([w, k]); }
@@ -2288,6 +2308,10 @@ function acceptSuggestion(s, g) {
   else if (g.type === 'tidy') swapEntries(s, g, g.old, g.entries);
   else if (g.type === 'life' && c) { const k = { ...entry(g.text), life: true }, old = c.knowledge.filter(x => x.life); if (old.length >= LIFE_KEEP) { g.dropped = copy(old[0]); c.knowledge = c.knowledge.filter(x => x !== old[0]); } c.knowledge.push(k); g.refId = k.id; }
   else if (g.type === 'name' && c) giveName(s, g, c);
+  else if (g.type === 'update') {
+    const l = g.charId ? c?.knowledge : s.facts, i = l ? l.findIndex(x => x.id === g.refId) : -1;
+    if (i >= 0 && l[i].text === g.old) { if (g.text) l[i].text = g.text; else { g.was = copy(l[i]); g.index = i; l.splice(i, 1); } }
+  }
   else if (g.type === 'newchar') { const n = { id: uid(), name: g.text, ...(arr(g.aliases).length ? { aliases: g.aliases } : {}), card: '', voice: '', goal: '', relationship: '', bonds: [], knowledge: [], present: true }; s.characters.push(n); g.refId = n.id; }
   else if (g.type === 'power') {
     const p = s.user.powers.find(x => x.id === g.powerId), e = p?.entries.find(x => x.id === g.refId);
@@ -2341,6 +2365,10 @@ function undoSuggestion(s, g) {
   else if (g.type === 'bond' && c && bondGet(c, g) === g.text) bondSet(c, g, g.prev ?? '');
   else if (g.type === 'power') { const p = s.user.powers.find(x => x.id === g.powerId), e = p?.entries.find(x => x.id === g.refId); if (e && !POWER_ENDS[g.event]) p.entries = p.entries.filter(x => x !== e); else if (e && e.state === g.event) e.state = g.prev || 'active'; }
   else if (g.type === 'name') takeName(s, g, c);
+  else if (g.type === 'update') {
+    const l = g.charId ? c?.knowledge : s.facts, e = l?.find(x => x.id === g.refId);
+    if (l && g.was) { if (!e) putAt(l, g.index, copy(g.was)); delete g.was; } else if (e && e.text === g.text) e.text = g.old;
+  }
   else if (g.type === 'newchar') s.characters = s.characters.filter(x => x.id !== g.refId || x.card && x.card !== g.card || x.knowledge.some(k => !arr(g.known).includes(k.id)));
 }
 /* The newest messages stay out of the summary, because they are often regenerated. The narrator reads them in full anyway. */
@@ -2362,8 +2390,8 @@ async function runSummary(s, rebuild, signal, bill) {
 /* Characters who have witnessed enough since their last update, at most three per reply. m.bonded notes for whom a
    message has been counted and by which reply, so that removing the reply also takes the update back. */
 const BOND_MESSAGES = 40;
-const bondsDue = s => !reviewOn() ? [] : s.characters.map(c => [c, s.messages.slice(0, -SUMMARY_TAIL).filter(m => !m.bonded?.[c.id] && partFor(s, m, c))])
-  .filter(x => x[1].length >= (settings.bondEvery || settings.summaryEvery)).sort((a, b) => b[1].length - a[1].length).slice(0, 3);
+const bondsDue = s => !reviewOn() ? [] : s.characters.map(c => [c, (c.goalDone && settings.growGoals ? s.messages : s.messages.slice(0, -SUMMARY_TAIL)).filter(m => !m.bonded?.[c.id] && partFor(s, m, c))])
+  .filter(x => x[1].length >= (settings.bondEvery || settings.summaryEvery) || x[0].goalDone && settings.growGoals && x[1].length > 0).sort((a, b) => b[1].length - a[1].length).slice(0, 3);
 const saveBond = (s, o) => { const g = { id: uid(), status: 'open', sure: true, ...o }; s.suggestions.push(g); if (settings.autoSave) { acceptSuggestion(s, g); g.auto = true; } };
 const plainField = x => { const y = joined(x); return /^(?:null|none|unchanged|same|empty)$/i.test(y) ? '' : y; };
 async function runBonds(s, reply, signal, bill) {
@@ -2376,7 +2404,7 @@ async function runBonds(s, reply, signal, bill) {
           return { relationship: no || !settings.growBonds ? '' : plainField(v.relationship), change: plainField(v.change), goal: settings.growGoals ? plainField(v.goal) : '', voice: settings.learnVoice ? plainField(v.voice) : '',
             others: no || !settings.npcBonds ? [] : arr(v.others).filter(x => x && typeof x === 'object').map(x => ({ to: findChar(s, str(x.name))?.id, text: plainField(x.relationship), note: plainField(x.change) })).filter(x => x.text && x.to !== c.id && known.includes(x.to)).slice(0, 3) }; } });
       const now = s.characters.find(x => x.id === c.id); if (!now || !s.messages.some(m => m.id === reply.id)) return p.done();
-      const ids = new Set(msgs.map(m => m.id)); for (const m of s.messages) if (ids.has(m.id)) m.bonded = { ...m.bonded, [c.id]: reply.id };
+      delete now.goalDone; const ids = new Set(msgs.map(m => m.id)); for (const m of s.messages) if (ids.has(m.id)) m.bonded = { ...m.bonded, [c.id]: reply.id };
       for (const f of ['relationship', 'goal', 'voice']) {
         if (!v[f] || sameText(v[f], old[f]) || now[f] !== old[f] || f === 'voice' && old.voice) continue;      // edited by the user meanwhile: their version stays
         saveBond(s, { msgId: reply.id, type: 'bond', charId: c.id, field: f, text: v[f], ...(f === 'relationship' && v.change ? { note: v.change } : {}) });
@@ -2966,11 +2994,11 @@ const newNpc = o => ({ id: uid(), name: '', card: '', voice: '', goal: '', relat
 const isBlankSetup = s => !(s.title || s.world.setting || s.user.name || s.user.card || s.characters.length || s.facts.length || s.opening);
 /* A copy without anything that came out of playing. */
 function toTemplate(s) {
-  const learned = new Set(s.suggestions.filter(g => g.status === 'accepted').map(g => g.refId).concat(s.messages.flatMap(m => m.move?.created || []))), t = normStory(JSON.parse(JSON.stringify(s)));
+  const learned = new Set(s.suggestions.filter(g => g.status === 'accepted' && g.type !== 'update').map(g => g.refId).concat(s.messages.flatMap(m => m.move?.created || []))), t = normStory(JSON.parse(JSON.stringify(s)));
   t.title = s.title; t.user.name = s.user.name; delete t.fresh; delete t.fork; t.review = null;
   for (const m of [...t.messages].reverse()) if (m.jump) undoJump(t, m.jump);       // back to the first universe
   t.universes = [];
-  for (const g of [...t.suggestions].reverse()) if (g.status === 'accepted' && (g.type === 'power' || g.type === 'tidy' || g.type === 'bond' && g.field !== 'voice')) undoSuggestion(t, g);   // relationships and powers as they were at the start
+  for (const g of [...t.suggestions].reverse()) if (g.status === 'accepted' && (g.type === 'power' || g.type === 'tidy' || g.type === 'update' || g.type === 'bond' && g.field !== 'voice')) undoSuggestion(t, g);   // relationships and powers as they were at the start
   t.facts = t.facts.filter(f => !learned.has(f.id)); t.characters = t.characters.filter(c => !learned.has(c.id));
   for (const c of t.characters) c.knowledge = c.knowledge.filter(k => !learned.has(k.id));
   if (s.messages[0]?.role === 'story' && !s.messages[0].aside) t.opening = s.messages[0].text;
@@ -3592,12 +3620,12 @@ function suggestionBox(sugs) {
     for (const g of gs) { if (yes) acceptSuggestion(s, g); else { if (g.status === 'accepted') undoSuggestion(s, g); g.status = 'rejected'; } }
     save(s); renderAll(); renderPane(); if (yes && gs.some(g => g.type === 'newchar')) fillCards(s);
   };
-  const groups = l => { const m = new Map(); for (const g of l) { const k = g.type === 'knowledge' ? 'k' + normWords(g.text).join(' ') : g.id; m.set(k, [...(m.get(k) || []), g]); } return [...m.values()]; };
+  const groups = l => { const m = new Map(); for (const g of l) { const k = g.type === 'knowledge' ? 'k' + normWords(g.text).join(' ') : g.type === 'update' && g.charId ? 'u' + normWords(g.text + ' ' + g.old).join(' ') : g.id; m.set(k, [...(m.get(k) || []), g]); } return [...m.values()]; };
   const who = gs => gs.map(g => shortName(nameOf(s, g.charId) || '?')).join(', ');
   const powerOf = g => { const p = s.user.powers.find(x => x.id === g.powerId); return p ? powerName(p) : 'Power'; }, EVENTS = { start: 'new', done: 'fulfilled or over', broken: 'broken by you', other: 'broken by the other side', once: 'gained', spend: 'used up' };
   const toName = g => shortName(nameOf(s, g.to) || '?');
-  const kind = gs => ({ power: powerOf(gs[0]), fact: 'Fact', knowledge: `${who(gs)} now know${gs.length > 1 ? '' : 's'}`, scene: `Scene, ${gs[0].field}`, present: 'Scene', newchar: 'New character', name: gs[0].field === 'alias' ? 'Also called' : 'Name', tidy: gs[0].charId ? `${who(gs)}, memories condensed` : 'Facts condensed', life: `${who(gs)}, off-screen`, bond: gs[0].field === 'other' ? `${who(gs)}, relationship to ${toName(gs[0])}` : `${who(gs)}, ${{ relationship: 'relationship to ' + s.user.name, goal: 'new goal', voice: 'way of speaking' }[gs[0].field]}` })[gs[0].type] || gs[0].type;
-  const text = g => g.type === 'name' ? (g.field === 'alias' ? `${g.old} is also called ${g.text}` : g.field === 'same' ? `${g.old} is the same person as ${g.text}` : `${g.old} is ${g.text}`) : g.type === 'power' ? `${EVENTS[g.event]}, ${g.text}${g.size ? ` (${g.size})` : ''}` : g.type === 'present' ? `${nameOf(s, g.charId) || '?'} ${g.value ? 'arrives' : 'leaves'}` : g.type === 'tidy' ? `${g.old.length} old entries became ${g.entries.length}: ${g.text.replace(/\n/g, ' ')}` : g.type !== 'bond' && g.type !== 'life' ? g.text : g.type === 'life' || g.field === 'goal' ? 'Hidden here because it may be a spoiler. You find it under Characters.' : g.note || g.text;
+  const kind = gs => ({ power: powerOf(gs[0]), fact: 'Fact', knowledge: `${who(gs)} now know${gs.length > 1 ? '' : 's'}`, scene: `Scene, ${gs[0].field}`, present: 'Scene', newchar: 'New character', update: gs[0].charId ? `${who(gs)}, memory ${gs[0].text ? 'updated' : 'over'}` : `Fact ${gs[0].text ? 'updated' : 'over'}`, name: gs[0].field === 'alias' ? 'Also called' : 'Name', tidy: gs[0].charId ? `${who(gs)}, memories condensed` : 'Facts condensed', life: `${who(gs)}, off-screen`, bond: gs[0].field === 'other' ? `${who(gs)}, relationship to ${toName(gs[0])}` : `${who(gs)}, ${{ relationship: 'relationship to ' + s.user.name, goal: 'new goal', voice: 'way of speaking' }[gs[0].field]}` })[gs[0].type] || gs[0].type;
+  const text = g => g.type === 'update' ? (g.text ? `${g.text} (before: ${g.old})` : g.old) : g.type === 'name' ? (g.field === 'alias' ? `${g.old} is also called ${g.text}` : g.field === 'same' ? `${g.old} is the same person as ${g.text}` : `${g.old} is ${g.text}`) : g.type === 'power' ? `${EVENTS[g.event]}, ${g.text}${g.size ? ` (${g.size})` : ''}` : g.type === 'present' ? `${nameOf(s, g.charId) || '?'} ${g.value ? 'arrives' : 'leaves'}` : g.type === 'tidy' ? `${g.old.length} old entries became ${g.entries.length}: ${g.text.replace(/\n/g, ' ')}` : g.type !== 'bond' && g.type !== 'life' ? g.text : g.type === 'life' || g.field === 'goal' ? 'Hidden here because it may be a spoiler. You find it under Characters.' : g.note || g.text;
   const row = (gs, ...b) => h('div', { class: 'sug' }, h('div', { class: 't' }, h('span', { class: 'k' }, kind(gs)), text(gs[0])), b);
   const isBond = g => (g.type === 'power' || g.type === 'name' && g.field !== 'alias' || settings.showBonds && g.type === 'bond' && (g.field === 'relationship' || g.field === 'other')) && g.status === 'accepted';       // worth seeing without a tap
   const open = groups(sugs.filter(g => g.status === 'open')), saved = groups(sugs.filter(g => g.status === 'accepted' && !isBond(g))), id = sugs[0].msgId, out = sugs.filter(isBond).map(g => h('div', { class: 'moved bond' }, h('span', { title: g.text }, h('b', {}, (g.type === 'name' ? 'Name' : g.type === 'power' ? `${powerOf(g)} ${g.from === g.to ? g.to : `${g.from} → ${g.to}`}` : who([g]) + (g.field === 'other' ? ' → ' + toName(g) : '')) + ': '), text(g)), btn('Undo', () => act([g], false), 'plain')));
@@ -4065,7 +4093,7 @@ function testStory() {
 }
 const testIdle = async () => { for (let i = 0; i < 1500 && (run || background.size); i++) await new Promise(z => setTimeout(z, 200)); };
 async function testSay(text, cheat) { $('#input').value = text; if (cheat) showCheat(true, cheat); const n = story.messages.length; await send(); await testIdle(); if (story.messages.length < n + 2) throw new Error('no reply'); }
-const BUILD = 6;      // goes up when prompts change, so that results can be compared
+const BUILD = 7;      // goes up when prompts change, so that results can be compared
 const TEST_STEPS = [
   ['relationships', async () => { await workOutBonds(); }],
   ['power', async () => { const p = readPower({ idea: 'Whenever I seal a deal with a handshake, I get a part of what the other person can do. Nobody else knows.' }); story.user.powers.push(p); await workOutPower(story, p, () => save(), () => {}, (x, bad) => { if (bad) throw new Error(x); }); if (!p.rules.trim() && !story.user.powers[0].rules.trim()) throw new Error('no rules'); }],
