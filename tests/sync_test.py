@@ -6,7 +6,7 @@ from playwright.sync_api import sync_playwright
 MOCK=open('mock.js').read().replace("window.fetch=async(u,o)=>{","const rf=window.fetch.bind(window);window.fetch=async(u,o)=>{ if(String(u).includes('api.github.com')) return rf(u,o);")
 files={};log=[];mode={'v':'ok','private':True}
 sha=lambda b:hashlib.sha1(b'blob %d\0'%len(b)+b).hexdigest()
-html=open('../index.html').read()
+html=open('../beta/index.html' if 'beta' in sys.argv[1:] else '../index.html').read()
 def h(route):
     r=route.request;m=r.method;p=re.sub(r'^https://api.github.com/repos/me/roleplay-stories','',r.url)
     H={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*','Access-Control-Allow-Methods':'*'}

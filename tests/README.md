@@ -10,3 +10,12 @@ Both print only failures and a count. Nothing goes to the real model or to GitHu
 - `story.json`: the story the tests play in.
 - `old-save.json`: a save from the first version, to prove that old stories still load.
 - Screenshots land in `/tmp/rpe-*.png`.
+
+## Test version
+
+`beta/index.html` is a separate test version. Under `/beta/` it uses its own storage names (`rpebeta.` instead of `rpe.`), has no GitHub sync and only reads the entries of the normal version. The names depend only on the address, so to make it the normal version, copy it over `index.html`.
+
+    python3 engine_test.py beta          # all old checks plus beta_checks.py, on the test version
+    python3 sync_test.py beta
+    python3 beta_storage_test.py         # both versions in one browser
+    python3 engine_test.py beta travel   # only checks whose name contains "travel"

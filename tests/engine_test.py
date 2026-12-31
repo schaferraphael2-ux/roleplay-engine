@@ -3,7 +3,11 @@ os.chdir(os.path.dirname(os.path.abspath(__file__)))
 CHROME=next((x for x in ('/usr/bin/google-chrome','/usr/bin/chromium') if os.path.exists(x)),None)
 import json
 from playwright.sync_api import sync_playwright
-F='file://'+os.path.abspath('../index.html');MOCK=open('mock.js').read()+"\n;{const o=story.id;const s=normStory("+open('story.json').read()+");s.id=uid();addStory(s);removeStory(o);story=null;openStory(s.id);}"
+# "beta" as an argument tests ../beta/index.html. It is copied first, because under /beta/ it uses its own storage names.
+BETA='beta' in sys.argv[1:];SRC=os.path.abspath('../beta/index.html' if BETA else '../index.html')
+if BETA:
+    import tempfile,shutil;d=tempfile.mkdtemp(prefix='rpe-');shutil.copy(SRC,d+'/index.html');LIVE=SRC;SRC=d+'/index.html'
+F='file://'+SRC;MOCK=open('mock.js').read()+"\n;{const o=story.id;const s=normStory("+open('story.json').read()+");s.id=uid();addStory(s);removeStory(o);story=null;openStory(s.id);}"
 H="const C=k=>calls.filter(c=>c.k==k), out={}, ok=(n,v)=>{out[n]=v===true?true:['FAIL',v]};"
 T={
 'scenarios':'''const B=x=>[...$('#dlg').querySelectorAll('button')].find(b=>b.textContent==x),S=x=>[...document.querySelectorAll('#setup button')].find(b=>b.textContent==x),fill=async(v,k)=>{await W(5);$('#dlg input').value=v;B(k).click();await W(5)};
@@ -108,7 +112,7 @@ T={
 'bonds edges':'''settings.summaryEvery=6;const ron=story.characters[2];R.bond=()=>({changed:true,relationship:'AUTO',change:'c'});for(let i=0;i<30;i++)story.messages.push({id:'o'+i,role:i%2?'story':'user',text:'old'+i+'x',witnesses:story.characters.map(c=>c.id),cost:null});for(let i=30;i<60;i++)story.messages.push({id:'o'+i,role:i%2?'story':'user',text:'old'+i+'x',witnesses:[ron.id],cost:null});
  story.characters.push(newNpc({name:'Far',present:false}),newNpc({name:'Ann'}));story.messages.forEach(m=>m.witnesses.push(story.characters[4].id));D.bond=200;await say('x');await W(100);ron.relationship='MINE';await idle();ok('max three',C('bond').length==3||C('bond').length);ok('mine stays',ron.relationship=='MINE');ok('long story is capped',!C('bond')[0].usr.includes('old5x')&&C('bond')[0].usr.includes('old50x'));ok('stranger never',!C('bond').some(c=>c.usr.startsWith('CHARACTER\\nFar')));
  D={};calls.length=0;R.bond='garbage';for(let i=0;i<1;i++){await say('y'+i);await idle();}ok('next in line',C('bond').length>=1);ok('failure is no problem',story.messages.at(-1).role=='story'&&$('#errors').textContent.includes('relationship not updated'));R.bond=()=>({changed:true,relationship:'LATER',change:'c'});await say('z');await idle();ok('retried',story.characters.some(c=>c.relationship=='LATER'));
- calls.length=0;settings.growBonds=false;for(let i=0;i<5;i++){await say('q'+i);await idle();}ok('off',!C('bond').length);ok('setting kept',normSettings(settings).growBonds===false&&normSettings({}).growBonds===true);settings.growBonds=true;settings.autoSave=false;const before=ron.relationship;R.bond=()=>({changed:true,relationship:'ASK',change:'ASKNOTE'});await say('w');await idle();ok('asks first',ron.relationship==before&&$('#log').textContent.includes('ASKNOTE'));''',
+ calls.length=0;settings.growBonds=settings.npcBonds=settings.growGoals=false;for(let i=0;i<5;i++){await say('q'+i);await idle();}ok('off',!C('bond').length);ok('setting kept',normSettings(settings).growBonds===false&&normSettings({}).growBonds===true);settings.growBonds=true;settings.autoSave=false;const before=ron.relationship;R.bond=()=>({changed:true,relationship:'ASK',change:'ASKNOTE'});await say('w');await idle();ok('asks first',ron.relationship==before&&$('#log').textContent.includes('ASKNOTE'));''',
 'versions':'''const nav=x=>document.querySelector('.vers button[title^="'+x+'"]'),pos=()=>document.querySelector('.vers span')?.textContent||'',last=()=>story.messages.at(-1);let k=0;R.narr=()=>'Version '+(++k)+' of the reply.';R.arch=b=>{const v=/Version (\\d)/.exec(b.messages[1].content.split('NEW PASSAGE').at(-1))?.[1];return {facts:[{text:'Fact number '+['zero','one','two','three'][v]+' about '+['a','apples','horses','rain'][v],sure:true}],knowledge:[{who:['Ron'],text:'Learned '+['a','swimming','cooking','singing'][v],sure:true}]}};
  const F=()=>story.facts.filter(f=>f.text.startsWith('Fact number')).map(f=>f.text.split(' ')[2]).join(),KN=()=>story.characters[2].knowledge.filter(f=>f.text.startsWith('Learned')).map(f=>f.text.split(' ')[1]).join();
  await say('go');await idle();ok('none at first',!document.querySelector('.vers'));await regenerate(last());await idle();ok('two',pos()=='2/2'&&last().text.includes('Version 2')&&F()=='two'||[pos(),F()]);nav('Prev').click();ok('back',last().text.includes('Version 1')&&pos()=='1/2'&&F()=='one'&&KN()=='swimming'||[pos(),F(),KN()]);ok('ends',nav('Prev').disabled&&!nav('Next').disabled);
@@ -147,6 +151,10 @@ T={
  ok('filled',p.name=='Pact'&&p.rules=='When: yes'&&p.base==2&&p.sizes.big==20&&p.ends.broken=='double'&&p.ends.other=='lose');ok('no cap asked',body.messages[0].content.includes('No upper limit')&&body.messages[1].content.includes('MYABILITY'));ok('paid',story.totalCost>0);ok('shows level',$('#pane .powers').textContent.includes('Now: level 2'));B('Add entry').click();ok('by hand',powerLevel(p)==3);$('#toast button').click();ok('undo keeps entries',p.rules===''&&p.entries.length==1&&powerLevel(p)==2);
  R.other='nonsense';D={};B('Work out the rules').click();for(let i=0;i<100&&powerBusy.size;i++)await W(10);ok('error',$('#errors').textContent.length>5&&p.rules==='');R.other=A;clearErrors();openSetup(story);goStep('me');B('Work out the rules','#setup').click();for(let i=0;i<100&&powerBusy.size;i++)await W(10);ok('in setup',p.rules=='When: yes'&&$('#setup').textContent.includes('Now: level'));closeSetup();ok('others do not see it in ideas',!setupContext(story).includes('When: yes')&&!setupContext(story).includes('MYABILITY'));''',
 }
+if BETA:
+    from beta_checks import T as T2;T.update(T2)
+only=[x for x in sys.argv[1:] if x!='beta']
+if only:T={k:v for k,v in T.items() if any(x in k for x in only)}
 bad=0;tot=0
 with sync_playwright() as p:
     b=p.chromium.launch(executable_path=CHROME)
