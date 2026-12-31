@@ -4,7 +4,7 @@ CHROME=next((x for x in ('/usr/bin/google-chrome','/usr/bin/chromium') if os.pat
 import json,base64,hashlib,re
 from playwright.sync_api import sync_playwright
 MOCK=open('mock.js').read().replace("window.fetch=async(u,o)=>{","const rf=window.fetch.bind(window);window.fetch=async(u,o)=>{ if(String(u).includes('api.github.com')) return rf(u,o);")
-files={};log=[];mode={'v':'ok','private':True}
+files={};log=[];mode={'v':'ok','private':True,'list':None}
 sha=lambda b:hashlib.sha1(b'blob %d\0'%len(b)+b).hexdigest()
 html=open('../beta/index.html' if 'beta' in sys.argv[1:] else '../index.html').read()
 def h(route):
@@ -20,7 +20,7 @@ def h(route):
     if m=='GET':
         if p in files:return J(200,files[p].decode())
         d=(p+'/') if p else ''
-        l=[{'name':k[len(d):],'sha':sha(v)} for k,v in files.items() if k.startswith(d) and '/' not in k[len(d):]]
+        l=[{'name':k[len(d):],'sha':sha(v)} for k,v in (mode['list'] if mode['list'] is not None else files).items() if k.startswith(d) and '/' not in k[len(d):]]
         return J(200,l) if l or not p else J(404,{})
     b=json.loads(r.post_data);cur=files.get(p)
     if cur is not None and b.get('sha')!=sha(cur):return J(409,{})
@@ -68,5 +68,25 @@ with sync_playwright() as p:
     B.evaluate(S);ok('then asks',B.evaluate("()=>$('#dlg').open"))
     ok('export clean',B.evaluate("()=>!exportText([{...story,title:'github_pat_SECRET1'}],[],true).includes('SECRET1')"))
     B.evaluate("()=>{$('#dlg').close();showStories()}");B.screenshot(path='/tmp/rpe-s1.png')
+    # GitHub answers with a list that is a moment old: nothing may go back or disappear
+    files.clear();A.context.close();B.context.close();A=dev();A.evaluate('async()=>{await say("One");await idle()}');A.evaluate(S);old=dict(files)
+    A.evaluate('async()=>{await say("Two");await idle()}');A.evaluate(S);mode['list']=old;A.evaluate(S);ok('old list: story stays',A.evaluate('story.messages.length')==5,A.evaluate('story.messages.length'))
+    A.evaluate('async()=>{const s=normStory(JSON.parse(snapshot(story)));s.id=uid();s.title="Second";addStory(s);save(s)}');mode['list']=None;k=dict(files);A.evaluate(S);mode['list']=k;A.evaluate(S);ok('old list: new story stays',A.evaluate('index.length')==2);mode['list']=None;A.evaluate(S);ok('old list: calm afterwards',A.evaluate('cloudNote.state')=='ok' and A.evaluate('index.length')==2)
+    # deleted while a sync is under way
+    r=A.evaluate("""async()=>{story.title='Gone';save();const id=story.id,f=window.fetch;let go=0;window.fetch=async(u,o)=>{if(o?.method==='PUT'&&!go){go=1;const r=await f(u,o);showStories();$('#dlg .danger').click();await W(30);$('#dlg .primary').click();await W(30);return r}return f(u,o)};clearTimeout(cloudTimer);await cloudSync();while(cloudBusy)await W(10);window.fetch=f;return id}""")
+    A.evaluate("()=>$('#dlg').close()");A.evaluate(S);A.evaluate(S);ok('deleted during a sync stays deleted',not A.evaluate('id=>index.some(x=>x.id===id)',r) and not any(r in x for x in files),list(files))
+    # a scenario changed here, other settings changed there
+    A.evaluate("()=>{templates=[{id:'t1',name:'Inn',folder:'',at:1000,setup:toTemplate(story)}];saveTemplates()}");A.evaluate(S);B=dev();ok('B has the scenario',B.evaluate('templates.length')==1)
+    B.evaluate("()=>{settings.maxWords=77;saveSettings()}");B.evaluate(S);A.evaluate("()=>{templates=[{...templates[0],name:'Better inn',at:2000},{id:'t2',name:'New',folder:'',at:2000,setup:toTemplate(story)}];saveTemplates()}");A.evaluate(S);A.evaluate(S);B.evaluate(S)
+    for q in (A,B):ok('newer scenario wins',sorted(q.evaluate('templates.map(x=>x.name)'))==['Better inn','New'] and q.evaluate('settings.maxWords')==77,q.evaluate('[templates.map(x=>x.name),settings.maxWords]'))
+    # two tabs in the same browser
+    T=A.context.new_page();T.on('pageerror',lambda e:ok('pageerror T',False,str(e)));T.goto('https://me.github.io/e/');T.evaluate(MOCK);T.evaluate(S);c=T.evaluate('story.messages.length')
+    A.evaluate('id=>{if(story.id!==id)openStory(id)}',T.evaluate('story.id'));A.evaluate('async()=>{await say("From tab one");await idle();flush();settings.maxWords=88;saveSettings();templates=[...templates,{id:"t3",name:"Third",folder:"",at:3000,setup:toTemplate(story)}];saveTemplates()}');A.evaluate(S);T.wait_for_timeout(150);T.evaluate(S)
+    top=lambda:max(len(json.loads(v)['messages']) for x,v in files.items() if x.startswith('stories/'))
+    ok('old tab does not overwrite the cloud',top()==c+2,(top(),c));ok('old tab follows',T.evaluate('[story.messages.length,settings.maxWords,templates.length]')==[c+2,88,3],T.evaluate('[story.messages.length,settings.maxWords,templates.length]'))
+    T.evaluate("()=>{settings.theme='dark';saveSettings()}");A.wait_for_timeout(100);ok('settings survive both tabs',A.evaluate('settings.maxWords')==88 and A.evaluate("templates.length")==3)
+    i=T.evaluate("()=>{const s=normStory(JSON.parse(snapshot(story)));s.id=uid();s.title='Made in tab two';addStory(s);return s.id}");A.wait_for_timeout(100);ok('new story shows in the other tab',A.evaluate('id=>index.some(x=>x.id===id)',i))
+    A.evaluate("id=>removeStory(id)",i);T.wait_for_timeout(100);T.evaluate("()=>saveIndex()");ok('deleted story does not come back through the other tab',not A.evaluate("id=>readJSON(K.index,[]).some(x=>x.id===id)",i))
+    T.evaluate("()=>{editing=story.messages[0].id;renderLog()}");A.evaluate('async()=>{await say("While you edit");await idle();flush()}');T.wait_for_timeout(100);ok('warns while editing','another tab' in T.inner_text('body'))
 print(n,'cloud checks',bad,'failed')
 sys.exit(1 if bad else 0)

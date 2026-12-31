@@ -328,8 +328,8 @@ const K = { index: 'rpe.index', settings: 'rpe.settings', key: 'rpe.apikey', dra
 let storageOk = true;
 const mem = {};
 const store = {
-  get(k) { try { const v = localStorage.getItem(k); return v === null ? (mem[k] ?? null) : v; } catch { return mem[k] ?? null; } },
-  set(k, v) { mem[k] = v; try { localStorage.setItem(k, v); return true; } catch { return false; } },
+  get(k) { if (k in mem) return mem[k]; try { return localStorage.getItem(k); } catch { return null; } },      // mem only holds what the browser could not save
+  set(k, v) { try { localStorage.setItem(k, v); delete mem[k]; return true; } catch { mem[k] = v; return false; } },
   del(k) { delete mem[k]; try { localStorage.removeItem(k); } catch {} },
 };
 try { localStorage.setItem('rpe.test', '1'); localStorage.removeItem('rpe.test'); } catch { storageOk = false; }
@@ -1593,8 +1593,9 @@ async function regenerate(m, stay = false) {
   if (userMsg && deaf.size) {   // buttons changed before regenerating
     userMsg.deaf = [...deaf]; userMsg.witnesses = userMsg.witnesses.filter(id => !deaf.has(id)); if (userMsg.split) userMsg.split.after = userMsg.split.after.filter(id => !deaf.has(id)); deaf.clear();
   }
-  const reply = await generate(s, userMsg, () => { const x = s.messages.find(y => y.id === m.id); if (!run && s === story && x) regenerate(x); });
-  held.delete(s.id);
+  let reply = null;
+  try { reply = await generate(s, userMsg, () => { const x = s.messages.find(y => y.id === m.id); if (!run && s === story && x) regenerate(x); }); }
+  finally { held.delete(s.id); }
   if (reply && kept) { reply.versions = [...kept, null].slice(-MAX_VERSIONS); }
   if (!reply) restore(s, snap); else if (s.messages.length) toast('Regenerated.', 'Undo', () => restore(s, snap));
   save(s); renderAll();
@@ -1604,7 +1605,7 @@ async function regenerate(m, stay = false) {
    what was saved from them. Only the latest reply has versions, the next message drops them, so stories stay small. */
 const MAX_VERSIONS = 6, copy = x => JSON.parse(JSON.stringify(x));
 const ASKED = ['text', 'cheat', 'move', 'split', 'at', 'witnesses', 'deaf', 'sceneFixed'];
-const asked = u => copy({ id: u.id, ...Object.fromEntries(ASKED.filter(k => u[k] !== undefined).map(k => [k, u[k]])) });
+const asked = u => copy({ id: u.id, role: 'user', cost: null, ...Object.fromEntries(ASKED.filter(k => u[k] !== undefined).map(k => [k, u[k]])) });
 function packVersion(s, reply, u, from) {
   const { versions, from: _, ...rest } = reply, ids = (from || u)?.move?.created || [];
   const saved = s.suggestions.filter(g => g.msgId === reply.id).map(g => { const where = g.type === 'fact' ? s.facts : g.type === 'knowledge' ? s.characters.find(c => c.id === g.charId)?.knowledge : g.type === 'newchar' ? s.characters : g.type === 'power' ? s.user.powers.find(p => p.id === g.powerId)?.entries : null;
@@ -2151,7 +2152,7 @@ function openSetup(s, quick, scn) {      // scn: a scenario that is edited. Chan
 }
 function closeSetup() {
   if (setup?.scn && isBlankSetup(setup.s)) { templates = templates.filter(t => t !== setup.scn); saveTemplates(); }      // a new scenario that was left empty
-  setup?.ctrl?.abort(); setup = null; $('#setup').hidden = true; $('#setup').replaceChildren(); hideToast();
+  setup?.ctrl?.abort(); setup = null; otherTab({ key: K.templates }); $('#setup').hidden = true; $('#setup').replaceChildren(); hideToast();
   for (const q of ['header', 'main']) $(q).inert = false;
   nodes = new Map(); renderAll(); renderPane();
 }
@@ -2946,23 +2947,27 @@ async function cloudSync() {
   cloudBusy = false; if (cloudAgain) cloudSoon(3000); else if (later) { clearTimeout(cloudTimer); cloudTimer = setTimeout(cloudSync, 20000); }
 }
 async function cloudRound(cfg) {
-  flush(); const state = readJSON(K.cloudState, {}), keep = () => store.set(K.cloudState, JSON.stringify(state)); let later = false;
+  flush(); const state = readJSON(K.cloudState, {}); let later = false;
+  const isGone = id => { if (state[id] && !index.some(x => x.id === id) && readJSON(K.cloudState, {})[id]?.gone) state[id].gone = true; return !!state[id]?.gone; };      // the user may delete a story while this is running
+  const keep = () => { Object.keys(state).forEach(isGone); store.set(K.cloudState, JSON.stringify(state)); };
+  const lagging = (base, sha) => !!base?.t && (sha ? sha === base.before : Date.now() - base.t < 300000);      // GitHub may still show the list from before the last save
   const files = await cloudList(cfg, 'stories'), remote = new Map((files || []).filter(f => f.name.endsWith('.json')).map(f => [f.name.slice(0, -5), f.sha]));
   if (!files) await gh(cfg, '');       // no stories yet, or no access any more? The second case ends here with an error.
   const mine = id => index.some(x => x.id === id) ? loadStory(id) : null, clash = [];
   for (const id of new Set([...index.map(x => x.id), ...remote.keys(), ...Object.keys(state).filter(k => k !== 'settings')])) {
-    let s = mine(id), base = state[id]; const sha = remote.get(id), file = `stories/${encodeURIComponent(id)}.json`;
+    isGone(id); let s = mine(id), base = state[id]; const sha = remote.get(id), file = `stories/${encodeURIComponent(id)}.json`;
     if (base?.next && base.next.sha === sha) base = state[id] = base.next;                      // the save arrived, only the answer got lost
     const changedHere = s && s.updatedAt !== base?.at, changedThere = sha && (!s || sha !== base?.sha);
     if (!s && !sha) { delete state[id]; keep(); continue; }
     if (!s && base?.gone) { await gh(cfg, '/contents/' + file, { method: 'DELETE', body: JSON.stringify({ message: 'Delete', sha }) }); delete state[id]; keep(); continue; }   // deleted here, by the user
+    if (s && sha !== base?.sha && lagging(base, sha)) { later = true; continue; }
     if (s && !sha && base && !changedHere && files) {                                            // deleted on another device
       if (!cloudFree()) { later = true; continue; }
       removeStory(id); delete state[id]; keep(); if (!index.length) addStory(starterStory()); if (s === story) { story = null; openStory(index[0].id); } continue;
     }
     if (changedThere) {
       const got = normStory(JSON.parse(await cloudGet(cfg, file))); got.id = id; s = mine(id);
-      if (!cloudFree()) { later = true; continue; }
+      if (!cloudFree() || isGone(id)) { later = true; continue; }
       if (s && s.updatedAt !== base?.at && s.updatedAt !== got.updatedAt) { clash.push([got, sha]); continue; }
       const open = s && s === story; applySave({ stories: [got], templates: [] }, { [id]: 'save' }); state[id] = { sha, at: got.updatedAt }; keep();
       if (open || !story || !index.some(x => x.id === story.id)) { if (story && open) { draftOf.set(id, $('#input').value); cheatOf.set(id, $('#cheat').value); } story = null; openStory(open ? id : index[0].id); }
@@ -2971,14 +2976,15 @@ async function cloudRound(cfg) {
     if (changedHere && !(s.fresh && s.fresh === s.updatedAt)) {
       if (run?.story === s) { later = true; continue; }
       const text = cloudText(s), at = s.updatedAt; state[id] = { ...base, next: { sha: await blobSha(text), at } }; keep();
-      state[id] = { sha: await cloudPut(cfg, file, text, sha), at }; keep();
+      state[id] = { sha: await cloudPut(cfg, file, text, sha), at, before: sha || '', t: Date.now() }; keep();
     }
   }
   const all = await cloudList(cfg, ''), sha = all?.find(f => f.name === 'settings.json')?.sha, b = state.settings, now = cloudSettings();
   if (sha && sha !== b?.sha) {
     if (!cloudFree()) later = true; else {
       const v = JSON.parse(await cloudGet(cfg, 'settings.json')), l = arr(v.templates).filter(x => x?.setup).map(readScenario);
-      templates = b?.text === now ? l : [...l, ...templates.filter(x => !l.some(y => y.id === x.id || y.name === x.name))]; saveTemplates();
+      const same = (x, y) => y.id === x.id || y.name === x.name && (!x.at || JSON.stringify(y.setup.characters) === JSON.stringify(x.setup.characters));
+      templates = b?.text === now ? l : [...l.map(y => templates.find(x => x.id === y.id && x.at > y.at) || y), ...templates.filter(x => !l.some(y => same(x, y)))]; saveTemplates();
       settings = normSettings({ ...v.settings, tab: settings.tab, panelOpen: settings.panelOpen, theme: settings.theme }); saveSettings(); renderPanel();
       state.settings = { sha, text: b?.text === now ? cloudSettings() : '' }; keep();
     }
@@ -3139,7 +3145,21 @@ $('#pane').addEventListener('input', hideToast);
 addEventListener('pagehide', flush);
 document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); if (cloudOn()) cloudSync(); });
 $('#cloudBtn').onclick = showStories;
-addEventListener('storage', e => { if (story && e.key === K.story(story.id)) showError('This story was changed in another tab. Reload this page before you continue, or one version will overwrite the other.'); });
+/* Several tabs share one storage. What another tab has saved is taken over, unless something is unfinished here. */
+function otherTab(e) {
+  if (!e.key) return;
+  if (setup) { if (story && e.key === K.story(story.id) && !setup.isNew && !setup.scn) showError('This story was changed in another tab. Reload this page before you continue, or one version will overwrite the other.'); return; }
+  if (e.key === K.templates) templates = arr(readJSON(K.templates, [])).flatMap(t => { try { return [readScenario(t)]; } catch { return []; } });
+  else if (e.key === K.settings) { const { tab, panelOpen } = settings; settings = normSettings({ ...readJSON(K.settings, null), tab, panelOpen }); applyTheme(); if (!$('#pane').contains(document.activeElement)) renderPanel(); }
+  else if (e.key === K.index) {
+    const l = arr(readJSON(K.index, [])).filter(x => x?.id); index = [...l, ...index.filter(x => !l.some(y => y.id === x.id) && store.get(K.story(x.id)))];
+    if (story && !index.some(x => x.id === story.id)) { if (run || editing) return showError('This story was deleted in another tab, so nothing here is saved any more.'); clearTimeout(saveTimers.get(story.id)); saveTimers.delete(story.id); cache.delete(story.id); if (!index.length) addStory(starterStory()); story = null; openStory(index[0].id); }
+  } else for (const [id, s] of [...cache]) if (e.key === K.story(id) && e.newValue) {
+    if (saveTimers.has(id) || run?.story === s || s === story && (background.size || editing || $('#dlg').open || $('#pane').contains(document.activeElement))) { if (s === story) showError('This story was changed in another tab. Reload this page before you continue, or one version will overwrite the other.'); continue; }
+    cache.delete(id); if (s === story) { draftOf.set(id, $('#input').value); cheatOf.set(id, $('#cheat').value); story = null; openStory(id); }
+  }
+}
+addEventListener('storage', otherTab);
 
 applyTheme();
 if (innerWidth < 900) settings.panelOpen = false;

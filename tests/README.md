@@ -19,3 +19,9 @@ Both print only failures and a count. Nothing goes to the real model or to GitHu
     python3 sync_test.py beta
     python3 beta_storage_test.py         # both versions in one browser
     python3 engine_test.py beta travel   # only checks whose name contains "travel"
+
+## Stress test
+
+    python3 stress_test.py beta 60 80 100   # 60 stories with 80 random moves each, first seed 100. Without "beta": the normal version
+
+Random moves (send, stop, rewrite, versions, delete, undo, edit, branch, travel, switches, damaged saves) with random and partly broken answers. After every move it checks that nothing leaks into a prompt, nothing changes by saving and loading, and undoing leads back. The same seed repeats the same moves.
