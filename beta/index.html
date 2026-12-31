@@ -213,6 +213,7 @@ const STEP_INFO = {
   bonds:      { label: 'Relationships', temperature: 0.3 },
   life:       { label: 'Life off-screen', temperature: 0.7 },
   setup:      { label: 'Setup assistant', temperature: 0.3 },
+  review:     { label: 'Story check (only when you tap it)', temperature: 0, effort: 'medium', model: 'anthropic/claude-sonnet-5.6' },
 };
 const OLD_STYLE = `Plain, natural prose. People talk like real people of their age.
 No aphorisms. No metaphors in dialogue. No clever closing lines. No em dashes.
@@ -307,6 +308,7 @@ const SWITCHES = {
   learnStyle:   [true, 'Writing', 'Learn my taste', 'Like and Dislike under each reply. The narrator follows them in all stories.'],
   learnAuto:    [true, 'Writing', 'Sum up my taste by itself', 'After every five new likes or dislikes, with one small call.'],
   interludes:   [true, 'Buttons and display', 'Meanwhile: scenes without you', ''],
+  storyCheck:   [true, 'Buttons and display', 'Check: let a strong model look for mistakes', 'Costs something only when you tap it. You choose how many messages it reads.'],
   branches:     [true, 'Buttons and display', 'What if: copy the story from any message', ''],
   crossover:    [true, 'Buttons and display', 'Travel to another universe', 'In the story menu.'],
   keepVersions: [true, 'Buttons and display', 'Keep several versions of the latest reply', ''],
@@ -350,15 +352,15 @@ const readTaste = o => ({ likes: arr(o?.likes).filter(x => x && typeof x === 'ob
 function defaultSettings() {
   const steps = {};
   for (const [k, v] of Object.entries(STEP_INFO))
-    steps[k] = { model: DEFAULT_MODEL, temperature: v.temperature, effort: v.effort || 'low' };
-  return { v: 3, steps, ...Object.fromEntries(Object.entries(SWITCHES).map(([k, x]) => [k, x[0]])), timeoutSec: 90, maxTokens: 8000, maxWords: 120, historySize: 12, summaryEvery: 20, bondEvery: 0, memoryMax: 25, lifeEvery: 20, maxLife: 2, textSize: 100,
+    steps[k] = { model: v.model || DEFAULT_MODEL, temperature: v.temperature, effort: v.effort || 'low' };
+  return { v: 3, steps, ...Object.fromEntries(Object.entries(SWITCHES).map(([k, x]) => [k, x[0]])), reviewLast: 20, timeoutSec: 90, maxTokens: 8000, maxWords: 120, historySize: 12, summaryEvery: 20, bondEvery: 0, memoryMax: 25, lifeEvery: 20, maxLife: 2, textSize: 100,
     docChars: 6000, maxPresent: 5, maxReact: 2, theme: 'auto', scenarioSort: 'name', panelOpen: true, tab: 'scene', taste: readTaste() };
 }
 function blankStory(title = 'New story') {
   return { v: 1, id: uid(), title, updatedAt: Date.now(), world: { setting: '', canon: 'canon', differs: '' },
     style: DEFAULT_STYLE, styleNotes: '', styleExample: '', opening: '', facts: [], documents: [], characters: [],
     user: { name: 'You', card: '', abilities: '', weaknesses: '', secret: '', expertise: [], powers: [] }, scene: { place: '', date: '', time: '' },
-    summary: { text: '', stale: false }, director: { on: false, pace: 'normal', wishes: '', plan: '' }, messages: [], suggestions: [], universes: [], totalCost: 0 };
+    summary: { text: '', stale: false }, director: { on: false, pace: 'normal', wishes: '', plan: '' }, messages: [], suggestions: [], universes: [], review: null, totalCost: 0 };
 }
 function starterStory() {
   const s = blankStory('The lighthouse inn'); s.fresh = s.updatedAt;      // untouched as long as both are equal
@@ -410,12 +412,12 @@ function normSettings(o) {
   const out = { ...d };
   for (const k of Object.keys(d.steps)) {
     const s = o.steps?.[k] || {};
-    out.steps[k] = { model: str(s.model).trim() || DEFAULT_MODEL, temperature: num(s.temperature, d.steps[k].temperature, 0, 2),
+    out.steps[k] = { model: str(s.model).trim() || d.steps[k].model, temperature: num(s.temperature, d.steps[k].temperature, 0, 2),
       effort: EFFORTS.includes(s.effort) ? s.effort : d.steps[k].effort };
   }
   if (!(o.v >= 2) && out.steps.archivist.effort === 'low') out.steps.archivist.effort = 'none';   // old default
   if (!(o.v >= 3) && out.steps.summary.effort === 'low') out.steps.summary.effort = 'none';
-  out.timeoutSec = num(o.timeoutSec, 90, 1, 600); out.maxTokens = num(o.maxTokens, 8000, 500, 64000);
+  out.reviewLast = num(o.reviewLast, 20, 4, 100000); out.timeoutSec = num(o.timeoutSec, 90, 1, 600); out.maxTokens = num(o.maxTokens, 8000, 500, 64000);
   out.maxWords = num(o.maxWords, 120, 30, 1000); out.historySize = num(o.historySize, 12, 4, 60);
   out.docChars = num(o.docChars, 6000, 1000, 60000);
   out.maxReact = num(o.maxReact, 2, 1, 12);
@@ -450,6 +452,7 @@ function normStory(o) {
   s.scene = { place: str(o.scene?.place), date: str(o.scene?.date).replace(/[\s,]+$/, ''), time: str(o.scene?.time).replace(/[\s,]+$/, '') };
   s.universes = arr(o.universes).filter(u => u && typeof u === 'object' && u.id).map(u => ({ id: str(u.id), title: str(u.title), world: world(u.world), facts: facts(u.facts), documents: docs(u.documents), characters: arr(u.characters).filter(c => c && typeof c === 'object').map(person),
     scene: { place: str(u.scene?.place), date: str(u.scene?.date), time: str(u.scene?.time) }, plan: str(u.plan), wishes: str(u.wishes), powers: readPowers(u.powers) }));
+  s.review = readReview(o.review);
   if (o.fork && typeof o.fork === 'object') s.fork = { from: str(o.fork.from), base: str(o.fork.base) };
   s.summary = { text: str(o.summary?.text), stale: !!o.summary?.stale };
   s.director = { on: !!o.director?.on, pace: PACES[o.director?.pace] ? o.director.pace : 'normal', wishes: str(o.director?.wishes), plan: str(o.director?.plan) };
@@ -788,6 +791,7 @@ const sleep = (ms, signal) => new Promise((ok, no) => {
    Medium effort doubles them, high effort uses the global limits from the settings. */
 const STEP_CAPS = { scene: [1500, 30], characters: [2000, 40], narrator: [3000, 60], checker: [2500, 40], archivist: [1500, 25], summary: [3000, 60], bonds: [2000, 40], life: [1500, 30], director: [4000, 60] };
 function capsFor(step, effort) {
+  if (step === 'review') return { tokens: 12000, sec: 240 };      // a single big task, and nobody waits for it in the story
   const cap = STEP_CAPS[step], f = effort === 'medium' ? 2 : 1;
   if (!cap || effort === 'high' || effort === 'xhigh') return { tokens: settings.maxTokens, sec: settings.timeoutSec };
   return { tokens: Math.min(settings.maxTokens, cap[0] * f), sec: Math.min(settings.timeoutSec, cap[1] * f) };
@@ -809,8 +813,10 @@ async function requestOnce(step, messages, json, signal, bill, effort = settings
   if (!key) throw new StepError('http', 'No API key yet. Add it under Settings', { fatal: true });
   if (signal.aborted) throw new StepError('aborted', 'Stopped');
   const body = { model: cfg.model, messages, temperature: cfg.temperature, max_tokens: caps.tokens, reasoning: { effort } };
+  // Claude models do not take a temperature while they think, and they have no plain JSON mode. The prompt asks for JSON anyway.
+  const claude = /^~?anthropic\//.test(cfg.model); if (claude && effort !== 'none') delete body.temperature;
   const pref = plain ? null : providerFor(cfg.model); if (pref) body.provider = pref;
-  if (json && settings.jsonMode) body.response_format = { type: 'json_object' };
+  if (json && settings.jsonMode && !claude) body.response_format = { type: 'json_object' };
   const ctrl = new AbortController(); let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, caps.sec * 1000);
   const stop = () => ctrl.abort(); signal.addEventListener('abort', stop, { once: true });
@@ -2518,6 +2524,133 @@ async function rewriteBreak(m) {
   const r = await solo(s, signal => writeProse(breakPrompt(then, old, j, s.messages.slice(0, first ? i - 1 : i)), 'The break', signal, biller(s, cost), y => splitBreak(y, !!first)), () => rewriteBreak(m));
   if (!r) return; if (first) first.text = r[0]; end.text = r[1]; end.cost = cost; save(s); renderAll(); toast('Written again.', 'Undo', () => restore(s, snap));
 }
+/* ---------- story check: a strong model looks for mistakes, only when the user asks for it ---------- */
+const FIXES = { knowledge: 1, fact: 1, person: 1, scene: 1, present: 1, summary: 1, power: 1, message: 1 };
+function readReview(o) {
+  if (!o || typeof o !== 'object') return null;
+  return { at: num(o.at, 0, 0, 1e15), n: num(o.n, 0, 0, 1e6), note: str(o.note), answer: str(o.answer), cost: num(o.cost, 0, 0, 1e6), fixes: arr(o.fixes).filter(x => x && typeof x === 'object' && FIXES[x.type]).map(x => ({ ...x, what: str(x.what), status: ['done', 'undone', 'open'].includes(x.status) ? x.status : 'open' })) };
+}
+/* The people who matter for the messages that are checked, or for what the user wrote. */
+function reviewCast(s, msgs, note) {
+  const text = ' ' + normWords(msgs.map(m => m.role === 'user' ? visible(m.text) : m.text).join(' ') + ' ' + note).join(' ') + ' ', ids = new Set(msgs.flatMap(m => [...m.witnesses, ...(m.split?.after || [])]));
+  return s.characters.filter(c => c.present || ids.has(c.id) || namesOf(c).some(x => { const w = normWords(x); return text.includes(' ' + w.join(' ') + ' ') || !isDescription(x) && w[0].length > 2 && !PLAIN.has(w[0]) && text.includes(' ' + w[0] + ' '); }));
+}
+/* ref: number in the prompt -> what it stands for. The model only ever sees the numbers. */
+function reviewPrompt(s, n, note) {
+  const u = s.user.name, msgs = s.messages.slice(-n), cast = reviewCast(s, msgs, note), ref = new Map(), give = (k, x) => { const id = k + ([...ref.keys()].filter(y => y[0] === k).length + 1); ref.set(id, x); return id; }, names = ids => ids.map(id => nameOf(s, id)).filter(Boolean).join(', ') || 'nobody';
+  const people = cast.map(c => `${give('C', { c: c.id })} ${c.name}${aliasNote(c)}${c.present ? ', here now' : ', not here'}\nCard: ${c.card.trim() || '-'}\nWay of speaking: ${c.voice.trim() || '-'}\nGoal: ${c.goal.trim() || '-'}\nRelationship to ${u}: ${c.relationship.trim() || '-'}\nKnows:\n${c.knowledge.filter(k => k.text).map(k => `  ${give('K', { c: c.id, k: k.id, old: k.text })} ${k.text}`).join('\n') || '  (nothing recorded)'}`);
+  const facts = s.facts.filter(f => f.text).map(f => `${give('F', { f: f.id, old: f.text })} ${f.text}`), entries = powers(s).flatMap(p => p.entries.map(e => `${give('P', { p: p.id, e: e.id, old: e.state })} ${powerName(p)}, ${entryText(e)}: ${e.state}${e.since ? `, since ${e.since}` : ''}`));
+  const passages = msgs.map(m => { const v = m.role === 'user' ? visible(m.text) : m.text; return v && `${give('M', { m: m.id })} [${speaker(s, m)}, perceived by ${names(m.witnesses)}]${m.at?.time ? ` (${[m.at.date, m.at.time, m.at.place].filter(Boolean).join(', ')})` : ''}\n${v}`; }).filter(Boolean);
+  const sys = `You look for mistakes in an interactive story, like a careful continuity editor. ${note ? 'The user has noticed something. Find out what is behind it first, then look at the rest.' : 'Find what is really wrong.'} You correct the records, so that the story goes on correctly.
+
+What counts as a mistake
+- a record that contradicts what happened in the passages, the facts or another record: who knows what, who is here, place, date and time, relationships, goals, open deals, the summary
+- somebody knows or remembers something they neither perceived nor were told, or a guess or a lie is recorded as the truth
+- the same thing recorded twice for one person, or a record that has clearly become outdated
+- something important that happened in the passages, will matter later and is recorded nowhere
+- a passage that contradicts an earlier passage or a fact
+
+What is no mistake
+- characters who lie, exaggerate, guess wrongly or keep something to themselves
+- something that is only unexplained, mysterious or surprising. The story may have secrets that you do not see. Name the open question in "answer" if the user asks about it
+- style, taste and anything you cannot prove from the text below. ${msgs.length < s.messages.length ? `You see only the last ${msgs.length} of ${s.messages.length} messages, so something may have happened before them` : 'You see all messages'}
+
+Rules
+- Change as little as possible, at most 12 corrections, the most important first. If everything is right, return an empty list. That is a good result. Never invent a mistake.
+- Before each correction, check it against the passages once more. "what" explains it to the user in one or two plain sentences: what was wrong, how one can see that, what is right now. The user is no programmer: use names, never the numbers such as K3.
+- A passage is only corrected if it is clearly wrong and the user has not already reacted to it in a way that would make no sense afterwards. Otherwise correct the records.
+- "answer": ${note ? 'answers the user directly, in 1 to 4 sentences. Say honestly if the user is mistaken and where the thing they miss can be found.' : 'one or two sentences on the overall impression.'}
+- Write "what" and "answer" in ${note ? 'the language of the user\'s note' : 'the language of the story'}, and the corrected records in the language of the story.
+- ${LIMITS}
+
+Kinds of corrections. "id" is a number from the lists
+{"type": "knowledge", "id": "K3", "text": "new text, or empty to delete"} or, for a new entry, {"type": "knowledge", "id": "C1", "text": "..."}
+{"type": "fact", "id": "F2", "text": "new text, or empty to delete"} or, for a new fact, {"type": "fact", "id": "", "text": "..."}
+{"type": "person", "id": "C1", "field": "name, card, voice, goal or relationship", "text": "the complete new text of this field"}
+{"type": "present", "id": "C1", "value": true}
+{"type": "scene", "field": "place, date or time", "text": "..."}
+{"type": "summary", "text": "the complete new summary"}
+{"type": "power", "id": "P1", "text": "active, done, broken or delete"}
+{"type": "message", "id": "M5", "find": "the exact words that are wrong, copied from the passage", "text": "what stands there instead"}
+
+Answer with one JSON object and nothing else:
+{"answer": "...", "fixes": [{"what": "...", "type": "...", "id": "...", "field": "", "find": "", "text": ""}]}`;
+  const usr = `${worldText(s) ? `WORLD\n${worldText(s)}\n\n` : ''}${originText(s) ? originText(s) + '\n\n' : ''}USER'S CHARACTER: ${u}
+${userCard(s) || '(no card)'}
+
+PEOPLE who matter here
+${people.join('\n\n') || '(none)'}
+
+OTHER KNOWN PEOPLE: ${s.characters.filter(c => !cast.includes(c)).map(c => c.name).join(', ') || 'none'}
+
+FACTS
+${facts.join('\n') || '(none)'}
+${entries.length ? `\nENTRIES OF THE POWERS\n${entries.join('\n')}\n` : ''}
+SUMMARY OF THE STORY SO FAR
+${s.summary.text || '(none)'}
+
+SCENE NOW
+${sceneText(s)}
+
+PASSAGES, the oldest first
+${passages.join('\n\n') || '(none)'}
+${note ? `\nWHAT THE USER NOTICED\n${note}\n` : ''}
+Look for mistakes now.`;
+  return { messages: [{ role: 'system', content: sys }, { role: 'user', content: usr }], ref };
+}
+/* Turns an answer into a correction that can be applied and taken back. Null if it does not fit anything. */
+function toFix(s, x, ref) {
+  const type = str(x?.type).trim(), o = ref.get(str(x?.id).trim().toUpperCase()) || {}, text = str(x?.text).trim(), f = { id: uid(), type, what: str(x?.what).trim(), status: 'open' }; if (!FIXES[type] || !f.what) return null;
+  const c = o.c && s.characters.find(y => y.id === o.c);
+  if (type === 'knowledge') return !c || o.k && !c.knowledge.some(k => k.id === o.k && k.text === o.old) || !o.k && !text || text === o.old ? null : { ...f, charId: c.id, ref: o.k || '', old: o.old || '', text };
+  if (type === 'fact') return o.f && !s.facts.some(y => y.id === o.f && y.text === o.old) || !o.f && (!text || str(x.id).trim()) || text === o.old ? null : { ...f, ref: o.f || '', old: o.old || '', text };
+  if (type === 'person') { const k = str(x.field).trim(); return !c || !['name', 'card', 'voice', 'goal', 'relationship'].includes(k) || k === 'name' && (!text || isUserName(s, text)) || c[k] === text ? null : { ...f, charId: c.id, field: k, old: c[k], text }; }
+  if (type === 'present') { const v = x.value === true || str(x.value).toLowerCase() === 'true'; return !c || c.present === v ? null : { ...f, charId: c.id, old: c.present, value: v }; }
+  if (type === 'scene') { const k = str(x.field).trim(); return !['place', 'date', 'time'].includes(k) || !text || s.scene[k] === text ? null : { ...f, field: k, old: s.scene[k], text }; }
+  if (type === 'summary') return !text || !s.summary.text || text === s.summary.text ? null : { ...f, old: s.summary.text, text };
+  if (type === 'power') { const e = s.user.powers.find(p => p.id === o.p)?.entries.find(y => y.id === o.e), v = text.toLowerCase(); return !e || !(POWER_STATES[v] || v === 'delete') || e.state === v ? null : { ...f, powerId: o.p, ref: o.e, old: e.state, text: v }; }
+  const m = s.messages.find(y => y.id === o.m), find = str(x.find); return !m || m.role !== 'story' || !find.trim() || find === text || m.text.split(find).length !== 2 ? null : { ...f, msgId: m.id, find, text };
+}
+const putAt = (l, i, x) => l.splice(Math.min(Math.max(0, i), l.length), 0, x);
+function applyFix(s, f) {
+  const c = f.charId && s.characters.find(x => x.id === f.charId), list_ = f.type === 'fact' ? s.facts : c?.knowledge;
+  if (f.type === 'fact' || f.type === 'knowledge') {
+    if (!list_) return false;
+    if (!f.ref || f.was) { if (f.ref) return false; const e = f.type === 'fact' ? { ...entry(f.text), pinned: false } : entry(f.text); list_.push(e); f.made = e.id; }
+    else { const i = list_.findIndex(x => x.id === f.ref); if (i < 0 || list_[i].text !== f.old) return false; if (f.text) list_[i].text = f.text; else { f.was = copy(list_[i]); f.index = i; list_.splice(i, 1); } }
+  } else if (f.type === 'person') { if (!c || c[f.field] !== f.old) return false; if (f.field === 'name') { f.aliases = arr(c.aliases); c.aliases = [...new Set([...f.aliases, c.name])].slice(-8); } c[f.field] = f.text; }
+  else if (f.type === 'present') { if (!c || c.present !== f.old) return false; c.present = f.value; }
+  else if (f.type === 'scene') { if (s.scene[f.field] !== f.old) return false; s.scene[f.field] = f.text; }
+  else if (f.type === 'summary') { if (s.summary.text !== f.old) return false; s.summary = { ...s.summary, text: f.text }; }
+  else if (f.type === 'power') { const p = s.user.powers.find(x => x.id === f.powerId), i = p ? p.entries.findIndex(x => x.id === f.ref) : -1; if (i < 0 || p.entries[i].state !== f.old) return false; if (f.text === 'delete') { f.was = copy(p.entries[i]); f.index = i; p.entries.splice(i, 1); } else p.entries[i].state = f.text; }
+  else { const m = s.messages.find(x => x.id === f.msgId); if (!m || m.text.split(f.find).length !== 2) return false; f.before = m.text; m.text = m.text.replace(f.find, () => f.text); f.after = m.text; if (m.summed) s.summary.stale = true; }
+  f.status = 'done'; return true;
+}
+/* Takes a correction back, unless the place has been changed again since. */
+function undoFix(s, f) {
+  const c = f.charId && s.characters.find(x => x.id === f.charId), list_ = f.type === 'fact' ? s.facts : c?.knowledge;
+  if (f.type === 'fact' || f.type === 'knowledge') {
+    if (!list_) return false;
+    if (f.was) { if (!list_.some(x => x.id === f.was.id)) putAt(list_, f.index, copy(f.was)); delete f.was; }
+    else if (!f.ref) { const i = list_.findIndex(x => x.id === f.made); if (i >= 0) list_.splice(i, 1); }
+    else { const e = list_.find(x => x.id === f.ref); if (!e || e.text !== f.text) return false; e.text = f.old; }
+  } else if (f.type === 'person') { if (!c || c[f.field] !== f.text) return false; c[f.field] = f.old; if (f.field === 'name') { if (arr(f.aliases).length) c.aliases = f.aliases; else delete c.aliases; } }
+  else if (f.type === 'present') { if (!c) return false; c.present = f.old; }
+  else if (f.type === 'scene') { if (s.scene[f.field] !== f.text) return false; s.scene[f.field] = f.old; }
+  else if (f.type === 'summary') { if (s.summary.text !== f.text) return false; s.summary = { ...s.summary, text: f.old }; }
+  else if (f.type === 'power') { const p = s.user.powers.find(x => x.id === f.powerId); if (!p) return false; if (f.was) { if (!p.entries.some(x => x.id === f.was.id)) putAt(p.entries, f.index, copy(f.was)); delete f.was; } else { const e = p.entries.find(x => x.id === f.ref); if (!e || e.state !== f.text) return false; e.state = f.old; } }
+  else { const m = s.messages.find(x => x.id === f.msgId); if (!m || m.text !== f.after) return false; m.text = f.before; if (m.summed) s.summary.stale = true; }
+  f.status = 'undone'; return true;
+}
+async function runReview(s, n, note) {
+  if (background.has('review') || !hasKey()) return; const ctrl = new AbortController(), cost = { total: 0, steps: {} }, { messages, ref } = reviewPrompt(s, n, note), p = track(null, 'review'); background.set('review', ctrl); renderBusy();
+  try {
+    const v = await callStep({ step: 'review', json: true, signal: ctrl.signal, bill: biller(s, cost)('review'), onRetry: p.retry, messages, handle: ({ value, cut }) => { if (cut || !('fixes' in value || 'answer' in value)) throw new StepError('json', 'The answer was incomplete'); return value; } });
+    const fixes = arr(v.fixes).map(x => toFix(s, x, ref)).filter(Boolean).slice(0, 12); for (const f of fixes) if (f.type !== 'message') applyFix(s, f);      // passages are only changed after a yes
+    s.review = { at: Date.now(), n: Math.min(n, s.messages.length), note, answer: str(v.answer).trim(), cost: cost.total, fixes: fixes.filter(f => f.status === 'done' || f.type === 'message') }; p.done();
+  } catch (e) { p.fail(e); if (!isAbort(e)) showError(`The story could not be checked. ${e.message}.`, () => runReview(s, n, note)); background.delete('review'); save(s); renderAll(); return; }
+  background.delete('review'); save(s); renderAll(); if (s === story) { renderPane(); if (!editing && !setup && !$('#dlg').open) showReviewResult(s); else toast('The story check is finished.', 'Show', () => showReviewResult(s)); }
+}
 /* ---------- taste ---------- */
 let tasteBusy = false;
 async function sumUpTaste(auto) {
@@ -2824,7 +2957,7 @@ const isBlankSetup = s => !(s.title || s.world.setting || s.user.name || s.user.
 /* A copy without anything that came out of playing. */
 function toTemplate(s) {
   const learned = new Set(s.suggestions.filter(g => g.status === 'accepted').map(g => g.refId).concat(s.messages.flatMap(m => m.move?.created || []))), t = normStory(JSON.parse(JSON.stringify(s)));
-  t.title = s.title; t.user.name = s.user.name; delete t.fresh; delete t.fork;
+  t.title = s.title; t.user.name = s.user.name; delete t.fresh; delete t.fork; t.review = null;
   for (const m of [...t.messages].reverse()) if (m.jump) undoJump(t, m.jump);       // back to the first universe
   t.universes = [];
   for (const g of [...t.suggestions].reverse()) if (g.status === 'accepted' && (g.type === 'power' || g.type === 'tidy' || g.type === 'bond' && g.field !== 'voice')) undoSuggestion(t, g);   // relationships and powers as they were at the start
@@ -3526,6 +3659,7 @@ function renderChips() {
     ...(p.length > 1 ? [btn(calm ? 'All in background' : 'Involve all', () => { deaf.clear(); for (const c of p) if (calm) c.quiet = true; else delete c.quiet; save(s); renderChips(); }, 'plain')] : []),
     h('span', { class: 'dir' }, btn('Instruction', () => showCheat($('#cheatRow').hidden), 'chip ' + ($('#cheatRow').hidden ? 'background' : 'reacts'), { 'aria-pressed': String(!$('#cheatRow').hidden), title: 'Tell the AI exactly what shall happen in the next reply' }), btn(['Director', h('small', {}, s.director.on ? 'on' : 'off')], () => { s.director.on = !s.director.on; save(s); renderChips(); refreshPane(); }, 'chip ' + (s.director.on ? 'reacts' : 'background'), { 'aria-pressed': String(s.director.on), title: 'Now and then lets something happen that fits the story' }),
       s.director.on && btn('Plan', showDirector, 'plain', { title: 'Wishes, pace and plan of the director' }),
+      settings.storyCheck && btn('Check', showReview, 'chip background', { title: 'Let a strong model look for mistakes in the last messages' }),
       settings.interludes && btn('Meanwhile', showAside, 'chip background', { title: 'Write a scene that happens elsewhere, without you', disabled: !!run })));
 }
 /* The instruction box. Closing it also empties it, so that no hidden instruction is ever sent. */
@@ -3538,6 +3672,29 @@ function showAside() {
   openDialog('Meanwhile, elsewhere', h('p', { class: 'hint' }, `A short scene that only you read. ${s.user.name} and the people here do not learn about it, but those who are in it remember it.`),
     h('label', { class: 'f' }, h('span', {}, 'What do you want to see? (optional)'), wish), away.length > 0 && [h('span', { class: 'hint' }, 'Who is in it? Leave it empty and the AI chooses.'), who.el],
     btn('Write the scene', () => { $('#dlg').close(); writeAside(wish.value.trim(), who.get()); }, 'primary'));
+}
+function showReview() {
+  const s = story, all = s.messages.length; if (!all) return toast('There is nothing to check yet.');
+  if (background.has('review')) return toast('The check is still running.');
+  const model = settings.steps.review.model, note = h('textarea', { rows: 3, placeholder: 'e.g. Tasha talks about a photo, but nobody mentioned one.' }), lo = Math.min(4, all), size = h('input', { type: 'range', min: lo, max: all, step: 1, value: Math.max(lo, Math.min(settings.reviewLast, all)), 'aria-label': 'Number of messages' }), label = h('b'), price = h('p', { class: 'hint', role: 'status' });
+  const show = () => { const n = +size.value; label.textContent = n >= all ? `All ${all} messages` : `The last ${n} messages`;
+    const p = prices.get(model), l = reviewPrompt(s, n, note.value.trim()).messages.reduce((a, m) => a + m.content.length, 0) / 3.8; price.textContent = p ? `About ${money2(l * p.in + 2500 * p.out)} to ${money2(l * p.in + 6000 * p.out)} with ${model.split('/').pop()}. You can choose another model under Settings.` : `Uses ${model.split('/').pop()}. You can choose another model under Settings.`; };
+  let wait; size.addEventListener('input', show); note.addEventListener('input', () => { clearTimeout(wait); wait = setTimeout(show, 400); });
+  openDialog('Check the story', h('p', { class: 'hint' }, 'A strong model reads the last messages together with everything that is recorded about the people in them. It corrects the records and tells you what it changed. You can undo everything.'),
+    h('label', { class: 'f' }, h('span', {}, 'What seems wrong? (optional)'), note), h('label', { class: 'f' }, label, size), price,
+    h('div', { class: 'row' }, btn('Check now', () => { if (run || background.size) return toast('One moment, the last reply is still being recorded.'); settings.reviewLast = +size.value >= all && all > 20 ? 100000 : +size.value; saveSettings(); $('#dlg').close(); runReview(s, +size.value, note.value.trim()); }, 'primary'), s.review && btn('Last result', () => showReviewResult(s))));
+  show(); if (!prices.get(model)) fetchModels().then(() => { if (price.isConnected) show(); }).catch(() => {});
+}
+const money2 = n => n < 0.1 ? `${Math.max(1, Math.round(n * 100))} cent${Math.round(n * 100) > 1 ? 's' : ''}` : '$' + n.toFixed(2);
+function showReviewResult(s) {
+  const r = s.review; if (!r) return; const done = r.fixes.filter(f => f.status === 'done'), KIND = { knowledge: 'Memory', fact: 'Fact', person: 'Character', scene: 'Scene', present: 'Who is here', summary: 'Summary', power: 'Power', message: 'Passage' };
+  const act = (f, yes) => { if (run || background.size) return toast('One moment, the last reply is still being recorded.'); if (!(yes ? applyFix(s, f) : undoFix(s, f))) return toast('This place has been changed since, so nothing was done.'); save(s); renderAll(); renderPane(); showReviewResult(s); };
+  const val = (f, x) => f.type === 'present' ? x ? 'here' : 'not here' : str(x) || '(nothing)', who = f => f.charId ? ', ' + shortName(nameOf(s, f.charId) || '?') : '';
+  const row = f => h('div', { class: 'box' }, h('b', {}, KIND[f.type] + who(f)), h('p', {}, f.what), h('details', {}, h('summary', {}, 'Before and after'), h('p', { class: 'hint' }, 'Before: ' + val(f, f.type === 'message' ? f.find : f.type === 'power' ? f.old : f.old)), h('p', { class: 'hint' }, 'After: ' + (f.type === 'present' ? val(f, f.value) : f.type === 'power' && f.text === 'delete' || !f.text ? '(deleted)' : f.text))),
+    h('div', { class: 'row' }, f.status === 'done' ? btn('Undo', () => act(f, false), 'plain') : btn(f.status === 'undone' ? 'Correct it after all' : 'Change this passage', () => act(f, true), f.status === 'open' ? 'primary' : 'plain')));
+  openDialog('Story check', r.note && h('p', { class: 'hint' }, `You asked: ${r.note}`), h('p', {}, r.answer || (r.fixes.length ? '' : 'Nothing wrong was found.')), !r.fixes.length && h('p', { class: 'hint' }, 'Nothing was changed.'), done.length > 0 && h('h3', {}, `Corrected (${done.length})`), done.map(row),
+    r.fixes.some(f => f.status === 'open') && h('h3', {}, 'Your decision'), r.fixes.filter(f => f.status === 'open').map(row), r.fixes.some(f => f.status === 'undone') && h('h3', {}, 'Taken back'), r.fixes.filter(f => f.status === 'undone').map(row),
+    h('p', { class: 'hint' }, `${r.n} messages, ${when(r.at)}, ${money(r.cost)}.`));
 }
 /* Another universe, new, from a scenario or one where the story has been before. */
 function showTravel() {
@@ -3854,7 +4011,7 @@ function stepCard([id, info], changed = renderPane) {
       const eff = h('select', {}, EFFORTS.map(x => h('option', { value: x }, x))); eff.value = c.effort; eff.addEventListener('change', () => { settings.steps[id].effort = eff.value; upd(); });
       const d = h('details', { class: 'card', open: openCards.has('step-' + id) }, h('summary', {}, info.label, price), h('div', {}, h('label', { class: 'f' }, h('span', {}, 'Model'), model),
         h('div', { class: 'row' }, h('label', { class: 'f' }, h('span', {}, 'Temperature'), temp), h('label', { class: 'f' }, h('span', {}, 'Reasoning effort'), eff)),
-        btn('Use this model for all steps', () => { for (const x of Object.values(settings.steps)) x.model = model.value.trim() || DEFAULT_MODEL; upd(); changed(); toast('All steps now use this model.'); })));
+        id !== 'review' && btn('Use this model for all steps', () => { for (const [k, x] of Object.entries(settings.steps)) if (k !== 'review') x.model = model.value.trim() || DEFAULT_MODEL; upd(); changed(); toast('All steps now use this model.'); })));
       d.addEventListener('toggle', () => d.open ? openCards.add('step-' + id) : openCards.delete('step-' + id)); note(); return d;
 }
 /* How one character stands with the others. */
@@ -3898,7 +4055,7 @@ function testStory() {
 }
 const testIdle = async () => { for (let i = 0; i < 1500 && (run || background.size); i++) await new Promise(z => setTimeout(z, 200)); };
 async function testSay(text, cheat) { $('#input').value = text; if (cheat) showCheat(true, cheat); const n = story.messages.length; await send(); await testIdle(); if (story.messages.length < n + 2) throw new Error('no reply'); }
-const BUILD = 4;      // goes up when prompts change, so that results can be compared
+const BUILD = 5;      // goes up when prompts change, so that results can be compared
 const TEST_STEPS = [
   ['relationships', async () => { await workOutBonds(); }],
   ['power', async () => { const p = readPower({ idea: 'Whenever I seal a deal with a handshake, I get a part of what the other person can do. Nobody else knows.' }); story.user.powers.push(p); await workOutPower(story, p, () => save(), () => {}, (x, bad) => { if (bad) throw new Error(x); }); if (!p.rules.trim() && !story.user.powers[0].rules.trim()) throw new Error('no rules'); }],
