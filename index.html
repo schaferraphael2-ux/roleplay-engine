@@ -271,6 +271,22 @@ const readExpertise = v => (typeof v === 'string' ? v.split(/[,;\n]/).map(x => (
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const entry = text => ({ id: uid(), text });
 
+/* Powers that grow or shrink by rules, for example through deals. The model only reports what happened (event and size),
+   the level is always calculated here from the start value and the entries. There is deliberately no upper limit.
+   Events: start = something lasting begins (a deal), done / broken / other = it ended, once / spend = a one-off gain or loss. */
+const POWER_SIZES = { small: 1, medium: 3, big: 10 };
+const POWER_STATES = { active: 'active', done: 'fulfilled or over', broken: 'broken by you', other: 'broken by the other side', once: 'one-off' };
+const POWER_ENDS = { done: ['keep', 'lose'], broken: ['lose', 'keep', 'double'], other: ['keep', 'lose'] };
+const amount = (v, d, lo = 0) => Math.round(num(v, d, lo, 1e12) * 100) / 100;
+const readPower = o => ({ id: str(o.id) || uid(), name: str(o.name), idea: str(o.idea), rules: str(o.rules), scale: str(o.scale), base: amount(o.base, 1),
+  sizes: Object.fromEntries(Object.entries(POWER_SIZES).map(([k, v]) => [k, amount(o.sizes?.[k], v)])),
+  ends: Object.fromEntries(Object.entries(POWER_ENDS).map(([k, v]) => [k, v.includes(o.ends?.[k]) ? o.ends[k] : v[0]])),
+  entries: arr(o.entries).filter(e => e && typeof e === 'object').map(e => ({ id: str(e.id) || uid(), who: str(e.who), text: str(e.text), gain: amount(e.gain, 0, -1e12), state: POWER_STATES[e.state] ? e.state : 'active', since: str(e.since) })) });
+const readPowers = l => arr(l).filter(x => x && typeof x === 'object').map(readPower);
+const gainNow = (p, e) => { const end = p.ends[e.state]; return !end || end === 'keep' ? e.gain : end === 'double' ? -e.gain : 0; };
+const powerLevel = p => Math.max(0, Math.round((p.base + p.entries.reduce((a, e) => a + gainNow(p, e), 0)) * 100) / 100);
+const entryText = e => [e.who && (e.text ? e.who + ':' : e.who), e.text].filter(Boolean).join(' ') || '(no description)';
+
 function defaultSettings() {
   const steps = {};
   for (const [k, v] of Object.entries(STEP_INFO))
@@ -281,7 +297,7 @@ function defaultSettings() {
 function blankStory(title = 'New story') {
   return { v: 1, id: uid(), title, updatedAt: Date.now(), world: { setting: '', canon: 'canon', differs: '' },
     style: DEFAULT_STYLE, styleNotes: '', styleExample: '', opening: '', facts: [], documents: [], characters: [],
-    user: { name: 'You', card: '', abilities: '', weaknesses: '', secret: '', expertise: [] }, scene: { place: '', date: '', time: '' },
+    user: { name: 'You', card: '', abilities: '', weaknesses: '', secret: '', expertise: [], powers: [] }, scene: { place: '', date: '', time: '' },
     summary: { text: '', stale: false }, director: { on: false, pace: 'normal', wishes: '', plan: '' }, messages: [], suggestions: [], totalCost: 0 };
 }
 function starterStory() {
@@ -295,7 +311,7 @@ Practical and warm, talks while she works and asks direct questions. Does not li
     npc('Tom Hale', `Tom Hale, 34, he/him, fisherman. Broad, sunburnt, a scar on his left hand.
 Easy-going, likes to joke, a little superstitious.`, 'Speaks plainly and slowly, and jokes with a straight face.', ['The guest arrived on the ferry this afternoon.', 'Marta saw a light in the old lighthouse last night.']),
   ];
-  s.user = { name: 'Robin Falk', abilities: '', weaknesses: '', secret: '', expertise: [], card: 'Robin Falk, 29, they/them, a surveyor who has come to measure the coast. Curious and polite.' };
+  s.user = { name: 'Robin Falk', abilities: '', weaknesses: '', secret: '', expertise: [], powers: [], card: 'Robin Falk, 29, they/them, a surveyor who has come to measure the coast. Curious and polite.' };
   s.scene = { place: 'The inn, common room', date: 'Friday, 8 October 1926', time: '18:30, supper' };
   s.messages = [{ id: uid(), role: 'story', cost: null, at: { ...s.scene }, witnesses: s.characters.map(c => c.id),
     text: `Rain ran down the windows of the inn. Tom sat by the stove with his boots off, and Marta was cutting bread at the long table.
@@ -359,7 +375,7 @@ function normStory(o) {
   const person = c => ({ id: id(c), name: str(c.name) || 'Unnamed',
     card: str(c.card).replace(OLD_VOICE, NEW_VOICE), voice: str(c.voice), goal: str(c.goal), relationship: str(c.relationship), knowledge: arr(c.knowledge).map(ent), present: !!c.present, ...(c.quiet ? { quiet: true } : {}) });
   s.characters = arr(o.characters).filter(c => c && typeof c === 'object').map(person);
-  s.user = { name: str(o.user?.name) || 'You', card: str(o.user?.card), abilities: str(o.user?.abilities), weaknesses: str(o.user?.weaknesses), secret: str(o.user?.secret), expertise: readExpertise(o.user?.expertise) };
+  s.user = { name: str(o.user?.name) || 'You', card: str(o.user?.card), abilities: str(o.user?.abilities), weaknesses: str(o.user?.weaknesses), secret: str(o.user?.secret), expertise: readExpertise(o.user?.expertise), powers: readPowers(o.user?.powers) };
   s.scene = { place: str(o.scene?.place), date: str(o.scene?.date), time: str(o.scene?.time) };
   s.summary = { text: str(o.summary?.text), stale: !!o.summary?.stale };
   s.director = { on: !!o.director?.on, pace: PACES[o.director?.pace] ? o.director.pace : 'normal', wishes: str(o.director?.wishes), plan: str(o.director?.plan) };
@@ -758,7 +774,7 @@ const nameOf = (s, id) => s.characters.find(c => c.id === id)?.name;
 const sceneText = s => `Place: ${s.scene.place || 'not specified'}\nDate: ${s.scene.date || 'not specified'}\nTime: ${s.scene.time || 'not specified'}\nPresent: ${[s.user.name, ...present(s).map(c => c.name)].join(', ')}`;
 
 const styleText = s => [s.style, s.styleNotes.trim() && 'ALSO\n' + s.styleNotes.trim(), s.styleExample.trim() && 'EXAMPLE OF THE RIGHT TONE. Match how it sounds, never reuse its content:\n' + s.styleExample.trim()].filter(Boolean).join('\n\n');
-const userCard = s => [s.user.card, s.user.abilities && 'Abilities: ' + s.user.abilities, s.user.weaknesses && 'Weaknesses: ' + s.user.weaknesses, expertText(s) && 'EXPERTISE. ' + expertText(s)].filter(Boolean).join('\n');
+const userCard = s => [s.user.card, s.user.abilities && 'Abilities: ' + s.user.abilities, s.user.weaknesses && 'Weaknesses: ' + s.user.weaknesses, expertText(s) && 'EXPERTISE. ' + expertText(s), powerRules(s) && 'POWERS\n' + powerRules(s)].filter(Boolean).join('\n');
 /* What the user's character is good and bad at. as: 1 = for narrator, director and checker, 2 = for the other characters.
    Characters do not get the level itself, only what they would notice. */
 const experts = s => s.user.expertise.filter(x => x.field.trim());
@@ -768,6 +784,13 @@ const expertLines = (s, as) => Object.keys(LEVELS).reverse().map(k => [experts(s
 const expertText = s => experts(s).length ? `What ${s.user.name} explains, calculates or does in these fields, on a scale from G (lowest) to S and infallible:\n${expertLines(s, 1)}\nEstablished facts always count.` : '';
 /* What it means that something counts as correct. Models like to get around a plain "do not call it wrong". */
 const ACCEPT = `Rejecting it in a roundabout way is just as wrong: calling it decoration, beside the point or not proper, not letting it count, telling them to leave it out, sending them back to the usual method, or having someone else show how it is done right. Modest or unsure wording such as "I think" or "not my best subject" does not make it wrong. This also wins over what anyone knew, said, wanted or doubted before: they were mistaken then and see now that it works.`;
+/* Rules and current state of the powers: for narrator, director, checker and archivist. Never for the other characters. */
+const powers = s => s.user.powers.filter(p => p.name.trim() || p.rules.trim());
+const powerName = p => p.name.trim() || 'Power';
+const powerRules = s => powers(s).map(p => `${powerName(p)}. ${p.rules.trim() || p.idea.trim()}${p.scale.trim() ? `\nWhat the level means: ${p.scale.trim()}` : ''}`).join('\n\n');
+const powerState = s => powers(s).map(p => { const on = p.entries.filter(e => e.state === 'active');
+  return `${powerName(p)}: level ${powerLevel(p)}. ${on.length ? `Active now:\n${list([...(on.length > 25 ? [`(${on.length - 25} older ones)`] : []), ...on.slice(-25).map(e => entryText(e) + (e.since ? ` (since ${e.since})` : ''))])}` : 'Nothing active.'}`; }).join('\n\n');
+const powerBlock = s => powers(s).length ? `\nPOWERS OF ${s.user.name.toUpperCase()} RIGHT NOW\n${powerState(s)}\n` : '';
 const truthText = l => l.length ? `TRUE IN THIS WORLD, even if it differs from the original work\n${list(l)}` : '';
 /* Statements marked as true that this character heard, the newest last. */
 function truthsHeard(s, msgs, npc) {
@@ -958,7 +981,8 @@ RULES
 - Non-player characters act and speak only as their notes say. Give them no extra knowledge and no extra plans. You may drop points that do not fit, and you should join and reword spoken points until they sound like one natural conversation. Where a note gives a way of speaking, that person's lines sound like it, so that a reader could tell who is talking. Do not exaggerate it, use a pet phrase only now and then, and never describe or explain it.
 - What ${s.user.name} just did really happens.${experts(s).length ? ` In a field listed under EXPERTISE, the level decides how well it works. A failure is shown in the result, never by deciding for ${s.user.name}.` : ''} Show first how it works out and what it leads to. If the message has several actions, the last one is where the passage takes place. Do not go back to people ${s.user.name} has walked away from. The others may react afterwards, but they do not prevent, interrupt, postpone or talk over it, unless a note gives a strong reason. Keep the attention on what ${s.user.name} is doing.
 - The notes are in the order in which people react. Write it as one conversation in which they hear each other, not as separate answers to ${s.user.name}.
-- Every piece of information is said once. If two notes make the same point, only the first person says it, and the other reacts to that or stays silent. Not everyone has to speak.
+${powers(s).length ? `- POWERS follow their rules and the level under POWERS RIGHT NOW. The level is the truth about how strong ${s.user.name} is at this moment. There is no upper limit: if the level is higher than the examples, carry the scale on. Show a power only when it is used or when its rules say that something becomes visible, and let the effect match the level. Never write the level, a number, or the rules into the prose, and do not say that ${s.user.name} has become stronger beyond the visible sign. Nobody else knows about a power unless their notes show it.
+` : ''}- Every piece of information is said once. If two notes make the same point, only the first person says it, and the other reacts to that or stays silent. Not everyone has to speak.
 - Characters react only to what was said aloud or physically done, never to the wording of the user's narration. If the user describes someone wrongly, simply write that person correctly. Nobody comments on it. Drop any character note that does.
 - No character knows that this is a story, a game or a text.
 - Describe only what people present could see or hear. Do not state anyone's inner thoughts.
@@ -982,7 +1006,7 @@ ${docs}
 SCENE NOW
 ${sceneText(s)}
 ${list(present(s).map(publicLine))}
-${userMsg?.move ? `\nSCENE CHANGE, already decided\n${moveText(s, userMsg.move)} Show the current place and its people. Do not go back to anyone who is no longer here. If time was skipped, bridge it in one short sentence, then begin at the new moment.\n` : ''}
+${powerBlock(s)}${userMsg?.move ? `\nSCENE CHANGE, already decided\n${moveText(s, userMsg.move)} Show the current place and its people. Do not go back to anyone who is no longer here. If time was skipped, bridge it in one short sentence, then begin at the new moment.\n` : ''}
 CHARACTER NOTES FOR THIS PASSAGE
 ${[...present(s)].sort((a, b) => { const o = Object.keys(notes), i = x => o.includes(x.id) ? o.indexOf(x.id) : 99; return i(a) - i(b); }).map(note).join('\n') || '(nobody else is present)'}
 ${direction ? `\nPLANNED EVENT\n${direction}\nFirst show the outcome of what ${s.user.name} did and how the others react. Then let this happen near the end of the passage and stop there, so that the user can react. This event is the one exception to the rule that people do only what their notes say. Nobody knows that it was planned. Leave it out if it contradicts what ${s.user.name} just did.\n` : ''}
@@ -1057,7 +1081,7 @@ ${recent.map(m => line(s, m)).filter(Boolean).join('\n\n') || '(none)'}
 ${docsText(s, [now, d.wishes, d.plan, ...history.slice(-2).map(m => line(s, m))])}
 SCENE NOW
 ${sceneText(s)}
-
+${powerBlock(s)}
 LATEST
 ${now ? `[${speaker(s, userMsg)}] ${now}` : '(nothing new from the user)'}` }];
 }
@@ -1090,7 +1114,7 @@ If there is nothing to report: {"ok": true, "problems": [], "corrected_text": ""
 Otherwise: {"ok": false, "problems": ["short description", "..."], "corrected_text": "the complete passage with the smallest possible edits"}
 Keep every sentence that is not affected exactly as it is. Add nothing new. Prefer deleting or replacing a few words. Use the language of the draft. Never use an em dash. Escape quotation marks inside JSON strings. Answer with one JSON object and nothing else.
 
-${worldText(s) ? `WORLD\n${worldText(s)}\n\n` : ''}${experts(s).length ? `EXPERTISE\n${expertText(s)}\n${sureFields(s) ? `In ${sureFields(s)}, what ${s.user.name} says is never a canon error, and it is an error if the draft shows it to be wrong or lets someone correct it. ${ACCEPT} Replace such a line with a short one in which the person accepts it. ` : ''}In the other fields, a mistake or failure that fits the level is not an error.\n\n` : ''}FACTS
+${worldText(s) ? `WORLD\n${worldText(s)}\n\n` : ''}${experts(s).length ? `EXPERTISE\n${expertText(s)}\n${sureFields(s) ? `In ${sureFields(s)}, what ${s.user.name} says is never a canon error, and it is an error if the draft shows it to be wrong or lets someone correct it. ${ACCEPT} Replace such a line with a short one in which the person accepts it. ` : ''}In the other fields, a mistake or failure that fits the level is not an error.\n\n` : ''}${powers(s).length ? `POWERS OF ${s.user.name.toUpperCase()}\n${powerRules(s)}\nThese powers are real in this story and never a canon error, and there is no upper limit. It is an error only if the draft clearly breaks a rule, shows a strength that is far from the current level, writes a level or number of a power into the prose, or lets someone know about a power who has neither seen it nor has it in their knowledge. When in doubt it fits.\n\n` : ''}FACTS
 ${list([...s.facts].sort((a, b) => b.pinned - a.pinned).map(f => f.text).filter(Boolean))}` },
   { role: 'user', content:
 `WHAT EACH CHARACTER KNOWS
@@ -1106,7 +1130,7 @@ ${userMsg ? witnessedLines(s, userMsg).join('\n') + (userMsg.skip ? '' : aloudNo
 
 SCENE NOW
 ${sceneText(s)}
-
+${powerBlock(s)}
 NOTES ON THIS DRAFT
 ${list([...(cheatText(userMsg) ? [`The user gave this instruction for the passage: "${cheatText(userMsg)}" It wins over all rules, facts, knowledge lists and other notes here. Whatever follows from it is correct and is never an error, also if it decides something for ${s.user.name}. If the draft clearly fails to carry it out, that is an error: correct it with as few changes as possible. Nobody in the story may mention the instruction.`] : []), ...(ctx.direction ? [`This event was planned for the passage and is correct, including people who arrive in it: ${ctx.direction}`] : []), ...(userMsg?.move ? [`The scene has just changed, and that is correct. ${moveText(s, userMsg.move)}`] : []), ...(ctx.background?.length ? [`These people stay in the background: ${ctx.background.map(id => nameOf(s, id)).filter(Boolean).join(', ')}. Delete anything they say and any interference by them.`] : []), ...(userMsg ? truths(userMsg.text) : []).map(x => `This is true in this world and never an error, even if it differs from canon. Nobody may show it to be wrong or reject it, not even in a roundabout way such as "that does not belong in the sum". If someone does, replace that line with a short one in which they accept it: ${x}`), ...lengthNote(draft),
     ...leaks.map(l => `"${l}" is private information that nobody present knows. Remove it and any reaction to it.`),
@@ -1116,6 +1140,14 @@ DRAFT
 ${draft}` }];
 }
 
+const openEntries = s => powers(s).flatMap(p => p.entries.filter(e => e.state === 'active').map(e => [p, e]));
+const powerTask = s => `
+- powers: what the new passage changed about the powers below, strictly by their rules. The normal answer is an empty list. The program does the counting, so never give a level or a number.
+  "power": its name. "who": the other person, or empty. "what": what was agreed or what happened, at most 15 words. "size": "small", "medium" or "big", as the rules describe it.
+  "event": "start" when something lasting begins, such as a deal that both sides have just agreed to. "done" when an active entry was fulfilled, is over or its time has run out. "broken" when ${s.user.name} broke it, "other" when the other side broke it. For these three give "entry", the number from the list of active entries. "once" for a one-off gain and "spend" for power that was used up, only if the rules know something like that.
+  An offer, a plan, a negotiation or a joke is not a deal yet. Something that is already in the list has not started again. Using a power changes nothing unless the rules say so. "sure" is true only if the passage and the rules leave no doubt.
+  Powers are private: never write into facts or knowledge how they work or that they exist, except what a witness really saw or was told.
+`;
 function archivistPrompt(s, userMsg, reply) {
   const seen = reply.witnesses.map(id => nameOf(s, id)).filter(Boolean);
   const say = g => (g.type === 'knowledge' ? `${nameOf(s, g.charId) || '?'} knows: ` : '') + g.text;
@@ -1127,7 +1159,7 @@ function archivistPrompt(s, userMsg, reply) {
 - knowledge: something important a character learned by seeing or hearing it. "who" lists everyone who learned it, only from the witnesses named below. Write one entry per piece of information, never one per person. If someone was only told something, write "X said that ...". At most 2.
 - scene: only what actually changed. Use null for unchanged fields. enter and leave are names of people who arrived or left.
 
-Milestones always matter: someone arrives for the first time, people meet for the first time, lessons or a journey begin or have not begun yet. Put the date into the sentence.
+${powers(s).length ? powerTask(s) : ''}Milestones always matter: someone arrives for the first time, people meet for the first time, lessons or a journey begin or have not begun yet. Put the date into the sentence.
 
 Leave out: gestures, moods, food, small talk, and anything already covered by an existing, open or rejected entry, even in other words or with a small extra detail.
 Write short, neutral, complete sentences with names instead of pronouns. Do not infer hidden motives. Use the language of the passage.
@@ -1135,8 +1167,8 @@ Write short, neutral, complete sentences with names instead of pronouns. Do not 
 Give "sure": true when the passage states it plainly. Give "sure": false when it is implied, ambiguous, possibly a joke or a lie, or when it contradicts an existing entry.
 
 Answer with one JSON object and nothing else:
-{"facts": [{"text": "...", "sure": true}], "knowledge": [{"who": ["Character name"], "text": "...", "sure": true}], "scene": {"place": null, "date": null, "time": null, "enter": [], "leave": [], "sure": true}}
-
+{"facts": [{"text": "...", "sure": true}], "knowledge": [{"who": ["Character name"], "text": "...", "sure": true}], "scene": {"place": null, "date": null, "time": null, "enter": [], "leave": [], "sure": true}${powers(s).length ? ', "powers": [{"power": "...", "event": "start", "entry": null, "who": "", "what": "...", "size": "small", "sure": true}]' : ''}}
+${powers(s).length ? `\nPOWERS OF ${s.user.name.toUpperCase()}\n${powerRules(s)}\n` : ''}
 EXISTING FACTS
 ${list(s.facts.map(f => f.text).filter(Boolean))}` },
   { role: 'user', content:
@@ -1152,7 +1184,12 @@ ${list(withText('rejected'))}
 SCENE
 ${sceneText(s)}
 
-WITNESSES OF THE NEW PASSAGE: ${seen.join(', ') || 'nobody'}
+${powers(s).length ? `ACTIVE ENTRIES OF THE POWERS\n${openEntries(s).map(([p, e], i) => `${i + 1}. ${powerName(p)}, ${entryText(e)}${e.since ? ` (since ${e.since})` : ''}`).join('\n') || '(none)'}
+
+SHORTLY BEFORE, already recorded, only to understand the new passage
+${(i => s.messages.slice(0, i < 0 ? undefined : i))(s.messages.findIndex(m => m.id === (userMsg || reply).id)).slice(-3).map(m => line(s, m)).filter(Boolean).join('\n\n') || '(nothing)'}
+
+` : ''}WITNESSES OF THE NEW PASSAGE: ${seen.join(', ') || 'nobody'}
 
 NEW PASSAGE
 ${[userMsg && (userMsg.split ? witnessedLines(s, userMsg).join('\n') : line(s, userMsg)), line(s, reply)].filter(Boolean).join('\n\n')}` }];
@@ -1570,7 +1607,7 @@ const ASKED = ['text', 'cheat', 'move', 'split', 'at', 'witnesses', 'deaf', 'sce
 const asked = u => copy({ id: u.id, ...Object.fromEntries(ASKED.filter(k => u[k] !== undefined).map(k => [k, u[k]])) });
 function packVersion(s, reply, u, from) {
   const { versions, from: _, ...rest } = reply, ids = (from || u)?.move?.created || [];
-  const saved = s.suggestions.filter(g => g.msgId === reply.id).map(g => { const where = g.type === 'fact' ? s.facts : g.type === 'knowledge' ? s.characters.find(c => c.id === g.charId)?.knowledge : g.type === 'newchar' ? s.characters : null;
+  const saved = s.suggestions.filter(g => g.msgId === reply.id).map(g => { const where = g.type === 'fact' ? s.facts : g.type === 'knowledge' ? s.characters.find(c => c.id === g.charId)?.knowledge : g.type === 'newchar' ? s.characters : g.type === 'power' ? s.user.powers.find(p => p.id === g.powerId)?.entries : null;
     const e = g.status === 'accepted' && where?.find(x => x.id === g.refId); return { g, ...(e ? { entry: e } : {}) }; });
   return copy({ reply: rest, user: from || (u ? asked(u) : null), scene: sceneState(s), people: s.characters.filter(c => ids.includes(c.id)), saved,
     bonded: s.messages.flatMap(m => Object.entries(m.bonded || {}).filter(x => x[1] === reply.id).map(([who]) => ({ id: m.id, who }))) });
@@ -1583,8 +1620,8 @@ function showVersion(m, step) {
   const has = (where, x) => where.some(y => y.id === x.id);
   for (const c of v.people) if (!has(s.characters, c)) s.characters.push(copy(c));
   for (const { g, entry: e } of copy(v.saved)) {
-    const c = s.characters.find(x => x.id === g.charId), where = g.type === 'fact' ? s.facts : g.type === 'knowledge' ? c?.knowledge : g.type === 'newchar' ? s.characters : null;
-    if (e && where && !has(where, e)) where.push(e);
+    const c = s.characters.find(x => x.id === g.charId), where = g.type === 'fact' ? s.facts : g.type === 'knowledge' ? c?.knowledge : g.type === 'newchar' ? s.characters : g.type === 'power' ? s.user.powers.find(p => p.id === g.powerId)?.entries : null, there = where?.find(y => y.id === e?.id);
+    if (e && where && !there) where.push(e); else if (there && g.type === 'power' && POWER_ENDS[g.event]) there.state = g.event;
     if (g.type === 'bond' && g.status === 'accepted' && c && c[g.field] === g.prev) c[g.field] = g.text;
     s.suggestions.push(g);
   }
@@ -1632,13 +1669,13 @@ async function runBackground(s, userMsg, reply) {
   save(s); renderAll();
 }
 async function runArchivist(s, userMsg, reply, signal, bill) {
-  const p = track(null, 'archivist'), first = { ...reply }, scene = JSON.stringify(sceneState(s));
+  const p = track(null, 'archivist'), first = { ...reply }, scene = JSON.stringify(sceneState(s)), open = openEntries(s).map(x => x[1].id);
   try {
     const v = await callStep({ step: 'archivist', json: true, signal, bill: bill('archivist'), onRetry: p.retry, messages: archivistPrompt(s, userMsg, reply),
-      handle: ({ value }) => { if (!('facts' in value || 'knowledge' in value || 'scene' in value)) throw new StepError('json', 'The answer had none of the expected fields'); return value; } });
+      handle: ({ value }) => { if (!('facts' in value || 'knowledge' in value || 'scene' in value || 'powers' in value)) throw new StepError('json', 'The answer had none of the expected fields'); return value; } });
     if (s.messages.some(m => m.id === first.id && m.text === first.text)) {
       if (JSON.stringify(sceneState(s)) !== scene) v.scene = null;     // the story has moved on, so this scene is out of date
-      const found = toSuggestions(s, reply, v); s.suggestions.push(...found);
+      const found = toSuggestions(s, reply, v, open); s.suggestions.push(...found);
       // Clear cases are saved directly. New characters always need a yes, because each one adds an API call per turn.
       if (settings.autoSave) for (const g of found) if (g.sure && g.type !== 'newchar') { acceptSuggestion(s, g); g.auto = true; }
       s.messages.find(m => m.id === first.id).filed = true;
@@ -1654,7 +1691,7 @@ const findChar = (s, name) => { const w = normWords(name).join(' '); if (!w) ret
     const f = w.split(' '), short = s.characters.filter(c => f.length === 2 && f[0].length > 2 && !/^(?:the|der|die|das|old|professor|prof|madam|headmaster|doctor|sir|lady|lord|mrs|miss|herr|frau|mister|captain|aunt|uncle)$/.test(f[0]) && normWords(c.name).join(' ') === f[0]); if (short.length === 1) return short[0];
     const m = /^(?:professor|prof|madam|headmaster|dr|sir)\s+(.+)$/.exec(w); if (!m) return null;
     const hits = s.characters.filter(c => normWords(c.name).join(' ').endsWith(m[1])); return hits.length === 1 ? hits[0] : null; })(); };
-function toSuggestions(s, reply, v) {
+function toSuggestions(s, reply, v, open = []) {
   const out = [], sc = v.scene && typeof v.scene === 'object' ? v.scene : {};
   const isSure = x => x && typeof x === 'object' && (x.sure === true || str(x.sure).toLowerCase() === 'true');
   const add = (o, sure) => out.push({ id: uid(), msgId: reply.id, status: 'open', sure: !!sure, ...o });
@@ -1669,6 +1706,18 @@ function toSuggestions(s, reply, v) {
   for (const [name, k] of kn) {
     const c = findChar(s, name), t = txt(k); if (!t || !c || !reply.witnesses.includes(c.id)) continue;   // only witnesses can learn something
     if (!known('knowledge', c.id, t, c.knowledge)) add({ type: 'knowledge', charId: c.id, text: t }, isSure(k));
+  }
+  for (const x of arr(v.powers)) if (x && typeof x === 'object') {
+    const event = str(x.event).trim().toLowerCase(), who = str(x.who).trim(), text = str(x.what || x.text).trim(), size = POWER_SIZES[str(x.size).toLowerCase()] ? str(x.size).toLowerCase() : 'small', all = powers(s);
+    if (POWER_ENDS[event]) {
+      const same = openEntries(s), nr = parseInt(str(x.entry).replace(/\D/g, '')), hits = same.filter(([, e]) => who && sameText(e.who, who)), hit = same.find(([, e]) => e.id === open[nr - 1]) || (hits.length === 1 ? hits[0] : null);
+      if (hit && ![...earlier, ...out].some(g => g.type === 'power' && g.refId === hit[1].id && POWER_ENDS[g.event] && g.status === 'open')) add({ type: 'power', powerId: hit[0].id, event, refId: hit[1].id, text: entryText(hit[1]) }, isSure(x));
+    } else if (['start', 'once', 'spend'].includes(event) && (text || who)) {
+      const p = all.find(y => sameText(powerName(y), str(x.power))) || (all.length === 1 ? all[0] : null); if (!p) continue;
+      const twin = e => sameText(e.who, who) && (sameText(e.text, text) || similar(e.text, text));
+      if (event === 'start' && p.entries.some(e => e.state === 'active' && twin(e)) || [...earlier.filter(g => g.status !== 'accepted'), ...out].some(g => g.type === 'power' && g.powerId === p.id && g.event === event && twin({ who: str(g.who), text: g.what }))) continue;
+      add({ type: 'power', powerId: p.id, event, who, what: text, size, text: entryText({ who, text }) }, isSure(x));
+    }
   }
   for (const f of ['place', 'date', 'time']) {
     const t = f === 'date' && txt(sc[f]) ? checkDate(txt(sc[f]), s.scene.date) : txt(sc[f]); if (!t || /^(null|none|unchanged)$/i.test(t) || sameText(t, s.scene[f])) continue;
@@ -1709,6 +1758,13 @@ function acceptSuggestion(s, g) {
   else if (g.type === 'present' && c) c.present = g.value;
   else if (g.type === 'bond' && c) { g.prev = c[g.field]; c[g.field] = g.text; }
   else if (g.type === 'newchar') { const n = { id: uid(), name: g.text, card: '', voice: '', goal: '', relationship: '', knowledge: [], present: true }; s.characters.push(n); g.refId = n.id; }
+  else if (g.type === 'power') {
+    const p = s.user.powers.find(x => x.id === g.powerId), e = p?.entries.find(x => x.id === g.refId);
+    if (p) g.from = powerLevel(p);
+    if (p && !POWER_ENDS[g.event]) { const n = { id: uid(), who: str(g.who), text: str(g.what), gain: p.sizes[g.size] * (g.event === 'spend' ? -1 : 1), state: g.event === 'start' ? 'active' : 'once', since: [s.scene.date, s.scene.time].filter(Boolean).join(', ') }; p.entries.push(n); g.refId = n.id; }
+    else if (e) { g.prev = e.state; e.state = g.event; }
+    if (p) g.to = powerLevel(p);
+  }
   g.status = 'accepted';
 }
 function undoSuggestion(s, g) {
@@ -1718,6 +1774,7 @@ function undoSuggestion(s, g) {
   else if (g.type === 'scene' && s.scene[g.field] === g.text) { s.scene[g.field] = g.prev ?? ''; shiftAt(s, g, g.text, s.scene[g.field]); }
   else if (g.type === 'present' && c && c.present === g.value) c.present = !g.value;
   else if (g.type === 'bond' && c && c[g.field] === g.text) c[g.field] = g.prev ?? '';
+  else if (g.type === 'power') { const p = s.user.powers.find(x => x.id === g.powerId), e = p?.entries.find(x => x.id === g.refId); if (e && !POWER_ENDS[g.event]) p.entries = p.entries.filter(x => x !== e); else if (e && e.state === g.event) e.state = g.prev || 'active'; }
   else if (g.type === 'newchar') s.characters = s.characters.filter(x => x.id !== g.refId || x.card || x.knowledge.length);
 }
 /* The newest messages stay out of the summary, because they are often regenerated. The narrator reads them in full anyway. */
@@ -1984,7 +2041,7 @@ Answer with one JSON object and nothing else:
 function readQuick(v) {
   const s = blankStory(joined(v.title) || 'New story'), u = v.user && typeof v.user === 'object' ? v.user : {};
   s.world = { setting: joined(v.setting), canon: v.canon === true || str(v.canon).toLowerCase() === 'true' ? 'canon' : 'original', differs: joined(v.differs) };
-  s.user = { name: joined(u.name), card: joined(u.description ?? u.card), abilities: joined(u.abilities), weaknesses: joined(u.weaknesses), secret: joined(u.secret), expertise: readExpertise(arr(u.expertise)).filter(x => x.field.trim()) };
+  s.user = { name: joined(u.name), card: joined(u.description ?? u.card), abilities: joined(u.abilities), weaknesses: joined(u.weaknesses), secret: joined(u.secret), expertise: readExpertise(arr(u.expertise)).filter(x => x.field.trim()), powers: [] };
   if (!s.world.setting || !s.user.name) throw new StepError('json', 'The answer had no setting or no name for your character');
   s.scene = { place: joined(v.place), date: checkDate(joined(v.date), ''), time: joined(v.time) };
   s.characters = arr(v.characters).filter(c => c && typeof c === 'object').map(c => ({ ...readNpc(c), here: str(c.in_first_scene).toLowerCase() !== 'false' })).filter((c, i, l) => c.name && !sameText(c.name, s.user.name) && l.findIndex(x => sameText(x.name, c.name)) === i)
@@ -2027,7 +2084,7 @@ const isBlankSetup = s => !(s.title || s.world.setting || s.user.name || s.user.
 function toTemplate(s) {
   const learned = new Set(s.suggestions.filter(g => g.status === 'accepted').map(g => g.refId).concat(s.messages.flatMap(m => m.move?.created || []))), t = normStory(JSON.parse(JSON.stringify(s)));
   t.title = s.title; t.user.name = s.user.name; delete t.fresh;
-  for (const g of [...t.suggestions].reverse()) if (g.type === 'bond' && g.status === 'accepted' && g.field !== 'voice') undoSuggestion(t, g);   // relationships as they were at the start
+  for (const g of [...t.suggestions].reverse()) if (g.status === 'accepted' && (g.type === 'power' || g.type === 'bond' && g.field !== 'voice')) undoSuggestion(t, g);   // relationships and powers as they were at the start
   t.facts = t.facts.filter(f => !learned.has(f.id)); t.characters = t.characters.filter(c => !learned.has(c.id));
   for (const c of t.characters) c.knowledge = c.knowledge.filter(k => !learned.has(k.id));
   if (s.messages[0]?.role === 'story') t.opening = s.messages[0].text;
@@ -2353,6 +2410,63 @@ function expertEditor(s, put, redraw) {
     h('p', { class: 'hint' }, 'From A upwards, what you explain is true in the story and nobody calls it wrong. Below that, mistakes and failures become more likely.'));
 }
 /* ---------- director: switch and "Plan" button sit above the text box, the setup has the same fields ---------- */
+/* ---------- powers, shared by the Characters tab and the setup ---------- */
+function powerPrompt(s, p) {
+  return [{ role: 'system', content:
+`You turn the user's idea for a power of their character into clear, short rules for an interactive story, so that everyone always knows when it works, how much it gives and what it costs. A program keeps count: the level is the start level plus the gains of all entries.
+
+- Everything the user wrote is fixed. Fill the gaps with what fits the world, and keep it simple enough to remember while playing.
+- rules: 5 to 8 short lines, each starting with a keyword and a colon. Cover: when it triggers and what is needed for it, what counts as small, medium and big with an example each, what the power lets the character do, the visible sign, how something ends, what happens when it is broken, the price or weakness, and what the other person has to know. Leave out lines that make no sense for this power.
+- No upper limit: never invent a maximum for the level, for the number of entries or for the strength, unless the user asks for one. Balance it with a price, a risk or a condition.
+- Do not put numbers for gains or levels into the rules. They have their own fields.
+- scale: what the character can do at 5 or 6 levels from the start level up, at growing distances, for example 1, 5, 15, 40, 100, measured against people or things known in this world. End by saying that it goes on without a limit.
+- start: the level at the beginning. small, medium, big: how much one entry adds.
+- done: does the gain stay when something is fulfilled or over, "keep" or "lose". broken: when the user's character breaks it, "lose", "keep" or "double" (the gain turns into a loss). other: when the other side breaks it, "keep" or "lose".
+- ${LIMITS}
+- Write in the language of the idea.
+
+Answer with one JSON object and nothing else:
+{"name": "short name", "rules": "When: ...\\nSmall: ...", "scale": "1: ...\\n5: ...", "start": 1, "small": 1, "medium": 3, "big": 10, "done": "keep", "broken": "lose", "other": "keep"}` },
+  { role: 'user', content: `WORLD\n${worldText(s) || '-'}\n\nCHARACTER\n${[s.user.name, s.user.card, s.user.weaknesses && 'Weaknesses: ' + s.user.weaknesses].filter(Boolean).join('\n') || '-'}\n\nTHE IDEA\n${p.idea.trim() || p.name}${p.rules.trim() ? `\n\nRULES SO FAR. Keep what does not contradict the idea\n${[p.name, p.rules, p.scale].filter(Boolean).join('\n')}\nstart ${p.base}, small ${p.sizes.small}, medium ${p.sizes.medium}, big ${p.sizes.big}, done ${p.ends.done}, broken ${p.ends.broken}, other ${p.ends.other}` : ''}` }];
+}
+const powerBusy = new Set();          // ids of powers whose rules are being written
+async function workOutPower(s, p, put, redraw, say) {
+  if (powerBusy.has(p.id)) return;
+  if (!p.idea.trim() && !p.name.trim()) return say('Describe the power in a few words first.', true);
+  if (!store.get(K.key)) return say('Add your OpenRouter API key under Settings first.', true);
+  powerBusy.add(p.id); redraw();
+  try {
+    const v = await callStep({ step: 'setup', json: true, signal: new AbortController().signal, bill: biller(s, { total: 0, steps: {} })('setup'), onRetry: () => {}, messages: powerPrompt(s, p),
+      handle: ({ value, cut }) => { if (cut || !joined(value.rules)) throw new StepError('json', 'The answer contained no rules'); return value; } });
+    const now = s.user.powers.find(x => x.id === p.id); if (!now) return;
+    const before = JSON.stringify(now), n = readPower({ ...now, name: now.name.trim() || joined(v.name), rules: joined(v.rules), scale: joined(v.scale), base: now.entries.length ? now.base : v.start, sizes: { small: v.small, medium: v.medium, big: v.big }, ends: { done: v.done, broken: v.broken, other: v.other } });
+    Object.assign(now, n); put();
+    setTimeout(() => toast('Rules written. Please check them.', 'Undo', () => { const x = s.user.powers.find(y => y.id === p.id); if (x) { const o = JSON.parse(before); Object.assign(x, { name: o.name, rules: o.rules, scale: o.scale, base: o.base, sizes: o.sizes, ends: o.ends }); put(); redraw(); } }));
+  } catch (e) { say(e.message + '.', true); }
+  finally { powerBusy.delete(p.id); redraw(); }
+}
+function powersEditor(s, put, redraw, say) {
+  const u = s.user, sel = (value, opts, set, label) => { const e = h('select', { 'aria-label': label }, opts.map(([v, l]) => h('option', { value: v }, l))); e.value = value; e.addEventListener('change', () => { set(e.value); put(); redraw(); }); return e; };
+  const number = (label, value, set) => { const e = h('input', { type: 'number', step: 'any', value, 'aria-label': label }); e.addEventListener('change', () => { set(e.value); put(); redraw(); }); return e; };
+  const lab = (label, e) => h('label', { class: 'f' }, h('span', {}, label), e), words = { keep: 'the gain stays', lose: 'the gain is lost', double: 'the gain turns into a loss' };
+  return h('div', { class: 'powers' }, u.powers.map(p => {
+    const busy = powerBusy.has(p.id), key = 'power-' + p.id, sum = h('span', {}, powerName(p)), on = p.entries.filter(e => e.state === 'active').length;
+    const d = h('details', { class: 'card', open: openCards.has(key) }, h('summary', {}, sum, h('small', {}, `level ${powerLevel(p)}${on ? `, ${on} active` : ''}`)), h('div', {},
+      field('Your idea in your own words', p, 'idea', { rows: 2, store: put, placeholder: 'e.g. I get stronger by making deals with people' }),
+      btn(busy ? 'Working out the rules...' : p.rules.trim() ? 'Work out the rules again' : 'Work out the rules', () => workOutPower(s, p, put, redraw, say), p.rules.trim() ? '' : 'primary', { disabled: busy }),
+      p.rules.trim() ? [h('p'), field('Name', p, 'name', { store: put, after: () => { sum.textContent = powerName(p); } }), field('Rules', p, 'rules', { rows: 7, store: put }), field('What the levels mean', p, 'scale', { rows: 5, store: put }),
+        h('div', { class: 'row' }, lab('Start', number('Start level', p.base, v => { p.base = amount(v, p.base); })), Object.keys(POWER_SIZES).map(k => lab({ small: 'Small +', medium: 'Medium +', big: 'Big +' }[k], number(k, p.sizes[k], v => { p.sizes[k] = amount(v, p.sizes[k]); })))),
+        Object.entries({ done: 'When something is fulfilled or over', broken: 'When you break it', other: 'When the other side breaks it' }).map(([k, l]) => lab(l, sel(p.ends[k], POWER_ENDS[k].map(v => [v, words[v]]), v => { p.ends[k] = v; }, l))),
+        h('h3', {}, `Now: level ${powerLevel(p)}`), h('p', { class: 'hint' }, 'Kept up to date after each reply. You can correct everything by hand.'),
+        [...p.entries].reverse().map(e => h('div', { class: 'box' }, field('With whom', e, 'who', { store: put }), field('What', e, 'text', { rows: 1, store: put }),
+          h('div', { class: 'row' }, lab('Adds', number('Adds', e.gain, v => { e.gain = amount(v, e.gain, -1e12); })), lab('State', sel(e.state, Object.entries(POWER_STATES), v => { e.state = v; }, 'State'))), e.since && h('p', { class: 'hint' }, 'Since ' + e.since),
+          btn('Delete entry', () => { p.entries = p.entries.filter(x => x !== e); put(); redraw(); }, 'plain'))),
+        btn('Add entry', () => { p.entries.push({ id: uid(), who: '', text: '', gain: p.sizes.small, state: 'active', since: '' }); put(); redraw(); })] : h('p', { class: 'hint' }, 'The AI suggests when it works, how much it gives and what it costs. You can change everything afterwards.'),
+      h('p'), btn('Delete power', async () => { if (await ask(`Delete "${powerName(p)}"?`, 'Delete')) { u.powers = u.powers.filter(x => x.id !== p.id); put(); redraw(); } }, 'danger')));
+    d.addEventListener('toggle', () => d.open ? openCards.add(key) : openCards.delete(key)); return d;
+  }), btn(u.powers.length ? 'Add another power' : 'Add a power that grows', () => { const p = readPower({ idea: u.powers.length ? '' : u.abilities }); u.powers.push(p); openCards.add('power-' + p.id); put(); redraw(); }),
+    h('p', { class: 'hint' }, 'For powers with rules, such as deals, energy or transformations. The program counts for you. Other characters only notice what they see or hear. No upper limit.'));
+}
 function directorFields(s, put) {
   const d = s.director, pace = h('select', {}, Object.entries(PACES).map(([k, v]) => h('option', { value: k }, v[1]))); pace.value = d.pace; pace.addEventListener('change', () => { d.pace = pace.value; put(); });
   return [field('Where should the story go? (optional)', d, 'wishes', { rows: 2, store: put, placeholder: 'e.g. a slow mystery about the missing books, no fights' }),
@@ -2418,7 +2532,8 @@ const SETUP_PANES = {
       pasteBox('me', 'Have a longer description already?', 'The AI sorts it into the fields below and keeps your wording. It replaces what is there. You can undo it.', 'Sort into fields', sortUser),
       ideaBox('me', 'Need ideas for your character?', 'e.g. a stubborn exchange student from Bern', 'Suggest characters'),
       sfield('Name', u, 'name'), sfield('Description', u, 'card', { rows: 5, placeholder: 'Age, pronouns, origin, look, personality, habits' }),
-      expertEditor(s, saveSetup, renderSetup), sfield('Abilities', u, 'abilities', { rows: 2 }), sfield('Weaknesses', u, 'weaknesses', { rows: 2 }), sfield('Secret. Never shown to characters, checker or director.', u, 'secret', { rows: 2 })];
+      expertEditor(s, saveSetup, renderSetup), sfield('Abilities', u, 'abilities', { rows: 2 }), sfield('Weaknesses', u, 'weaknesses', { rows: 2 }), sfield('Secret. Never shown to characters, checker or director.', u, 'secret', { rows: 2 }),
+      h('h3', {}, 'Powers that grow'), powersEditor(s, saveSetup, () => { if (setup?.s === s) renderSetup(); }, setupSay)];
   },
   npcs(s) {
     const me = s.user.name || 'you';
@@ -2504,7 +2619,7 @@ function renderLog(toEnd) {
   const next = new Map(), order = [];
   if (!story.messages.length) order.push(h('p', { class: 'empty' }, 'Nothing here yet. Set up the scene and characters in the panel, then write the first message.'));
   for (const m of story.messages) {
-    const sugs = story.suggestions.filter(g => g.msgId === m.id && (g.status === 'open' || g.auto && g.status === 'accepted'));
+    const sugs = story.suggestions.filter(g => g.msgId === m.id && (g.status === 'open' || (g.auto || g.type === 'power' || g.type === 'bond') && g.status === 'accepted'));
     const sig = editing === m.id ? 'edit' : JSON.stringify([m.text, m.cheat, m.witnesses.map(id => nameOf(story, id)), present(story).length, story.user.name, m.cost, m.flags, m.trace?.status, m.trace?.auto, m.trace?.docs, m.checking, sugs, !!run, m === story.messages.at(-1) && m.versions?.map(v => !v), m.move, m.split, m.sceneFixed, m.move && [moveText(story, m.move), story.messages.length]]);
     let n = nodes.get(m.id);
     if (!n || n.sig !== sig) n = { sig, el: editing === m.id ? editorNode(m) : messageNode(m, sugs) };
@@ -2588,11 +2703,12 @@ function suggestionBox(sugs) {
   };
   const groups = l => { const m = new Map(); for (const g of l) { const k = g.type === 'knowledge' ? 'k' + normWords(g.text).join(' ') : g.id; m.set(k, [...(m.get(k) || []), g]); } return [...m.values()]; };
   const who = gs => gs.map(g => shortName(nameOf(s, g.charId) || '?')).join(', ');
-  const kind = gs => ({ fact: 'Fact', knowledge: `${who(gs)} now know${gs.length > 1 ? '' : 's'}`, scene: `Scene, ${gs[0].field}`, present: 'Scene', newchar: 'New character', bond: `${who(gs)}, ${{ relationship: 'relationship to ' + s.user.name, goal: 'new goal', voice: 'way of speaking' }[gs[0].field]}` })[gs[0].type] || gs[0].type;
-  const text = g => g.type === 'present' ? `${nameOf(s, g.charId) || '?'} ${g.value ? 'arrives' : 'leaves'}` : g.type !== 'bond' ? g.text : g.field === 'goal' ? 'Hidden here because it may be a spoiler. You find it under Characters.' : g.note || g.text;
+  const powerOf = g => { const p = s.user.powers.find(x => x.id === g.powerId); return p ? powerName(p) : 'Power'; }, EVENTS = { start: 'new', done: 'fulfilled or over', broken: 'broken by you', other: 'broken by the other side', once: 'gained', spend: 'used up' };
+  const kind = gs => ({ power: powerOf(gs[0]), fact: 'Fact', knowledge: `${who(gs)} now know${gs.length > 1 ? '' : 's'}`, scene: `Scene, ${gs[0].field}`, present: 'Scene', newchar: 'New character', bond: `${who(gs)}, ${{ relationship: 'relationship to ' + s.user.name, goal: 'new goal', voice: 'way of speaking' }[gs[0].field]}` })[gs[0].type] || gs[0].type;
+  const text = g => g.type === 'power' ? `${EVENTS[g.event]}, ${g.text}${g.size ? ` (${g.size})` : ''}` : g.type === 'present' ? `${nameOf(s, g.charId) || '?'} ${g.value ? 'arrives' : 'leaves'}` : g.type !== 'bond' ? g.text : g.field === 'goal' ? 'Hidden here because it may be a spoiler. You find it under Characters.' : g.note || g.text;
   const row = (gs, ...b) => h('div', { class: 'sug' }, h('div', { class: 't' }, h('span', { class: 'k' }, kind(gs)), text(gs[0])), b);
-  const isBond = g => g.type === 'bond' && g.field === 'relationship' && g.status === 'accepted';       // worth seeing without a tap
-  const open = groups(sugs.filter(g => g.status === 'open')), saved = groups(sugs.filter(g => g.status === 'accepted' && !isBond(g))), id = sugs[0].msgId, out = sugs.filter(isBond).map(g => h('div', { class: 'moved bond' }, h('span', { title: g.text }, h('b', {}, who([g]) + ': '), text(g)), btn('Undo', () => act([g], false), 'plain')));
+  const isBond = g => (g.type === 'power' || g.type === 'bond' && g.field === 'relationship') && g.status === 'accepted';       // worth seeing without a tap
+  const open = groups(sugs.filter(g => g.status === 'open')), saved = groups(sugs.filter(g => g.status === 'accepted' && !isBond(g))), id = sugs[0].msgId, out = sugs.filter(isBond).map(g => h('div', { class: 'moved bond' }, h('span', { title: g.text }, h('b', {}, (g.type === 'power' ? `${powerOf(g)} ${g.from === g.to ? g.to : `${g.from} → ${g.to}`}` : who([g])) + ': '), text(g)), btn('Undo', () => act([g], false), 'plain')));
   if (saved.length) {
     const d = h('details', { class: 'saved', open: openSaved.has(id) }, h('summary', {}, `Saved ${saved.length} ${saved.length > 1 ? 'entries' : 'entry'}`), saved.map(gs => row(gs, btn('Undo', () => act(gs, false), 'plain'))));
     d.addEventListener('toggle', () => d.open ? openSaved.add(id) : openSaved.delete(id)); out.push(d);
@@ -2961,6 +3077,7 @@ const PANES = {
     const card = (id, title, small, ...kids) => { const d = h('details', { class: 'card', open: openCards.has(id) }, h('summary', {}, title, h('small', {}, small)), h('div', {}, kids)); d.addEventListener('toggle', () => d.open ? openCards.add(id) : openCards.delete(id)); return d; };
     return [h('h3', {}, 'Your character'), card('user', u.name, '',
         field('Name', u, 'name', { after: () => renderAll() }), field('Card (hidden from characters)', u, 'card', { rows: 5 }), expertEditor(s, () => save(s), renderPane), field('Abilities (hidden from characters)', u, 'abilities', { rows: 2 }), field('Weaknesses (hidden from characters)', u, 'weaknesses', { rows: 2 }), field('Secret (narrator only, never shown to characters, checker or director)', u, 'secret', { rows: 2 })),
+      h('h3', {}, 'Your powers'), powersEditor(s, () => save(s), renderPane, showError),
       h('h3', {}, 'Other characters'), s.characters.map(c => card(c.id, c.name, c.present ? 'present' : 'not here',
         field('Name', c, 'name', { after: () => renderAll() }), presentBox(c), field('Card. The narrator sees only the first line.', c, 'card', { rows: 5, placeholder: 'Name, age, pronouns, look\nPersonality and habits' }),
         field('Way of speaking. The narrator sees this too, so no secrets here.', c, 'voice', { rows: 2, placeholder: 'e.g. Short, dry sentences. Never raises his voice.' }),
