@@ -156,8 +156,7 @@ T={
  ok('filled',p.name=='Pact'&&p.rules=='When: yes'&&p.base==2&&p.sizes.big==20&&p.ends.broken=='double'&&p.ends.other=='lose');ok('no cap asked',body.messages[0].content.includes('No upper limit')&&body.messages[1].content.includes('MYABILITY'));ok('paid',story.totalCost>0);ok('shows level',$('#pane .powers').textContent.includes('Now: level 2'));B('Add entry').click();ok('by hand',powerLevel(p)==3);$('#toast button').click();ok('undo keeps entries',p.rules===''&&p.entries.length==1&&powerLevel(p)==2);
  R.other='nonsense';D={};B('Work out the rules').click();for(let i=0;i<100&&powerBusy.size;i++)await W(10);ok('error',$('#errors').textContent.length>5&&p.rules==='');R.other=A;clearErrors();openSetup(story);goStep('me');B('Work out the rules','#setup').click();for(let i=0;i<100&&powerBusy.size;i++)await W(10);ok('in setup',p.rules=='When: yes'&&$('#setup').textContent.includes('Now: level'));closeSetup();ok('others do not see it in ideas',!setupContext(story).includes('When: yes')&&!setupContext(story).includes('MYABILITY'));''',
 }
-if BETA:
-    from beta_checks import T as T2;T.update(T2)
+from beta_checks import T as T2;T.update(T2)
 only=[x for x in sys.argv[1:] if x!='beta']
 if only:T={k:v for k,v in T.items() if any(x in k for x in only)}
 bad=0;tot=0

@@ -15,7 +15,7 @@ Both print only failures and a count. Nothing goes to the real model or to GitHu
 
 `beta/index.html` is a separate test version. Under `/beta/` it uses its own storage names (`rpebeta.` instead of `rpe.`), has no GitHub sync and only reads the entries of the normal version. The names depend only on the address, so to make it the normal version, copy it over `index.html`.
 
-    python3 engine_test.py beta          # all old checks plus beta_checks.py, on the test version
+    python3 engine_test.py beta          # all checks, on the test version (beta_checks.py now runs for both)
     python3 sync_test.py beta
     python3 beta_storage_test.py         # both versions in one browser
     python3 engine_test.py beta travel   # only checks whose name contains "travel"
@@ -25,3 +25,5 @@ Both print only failures and a count. Nothing goes to the real model or to GitHu
     python3 stress_test.py beta 60 80 100   # 60 stories with 80 random moves each, first seed 100. Without "beta": the normal version
 
 Random moves (send, stop, rewrite, versions, delete, undo, edit, branch, travel, switches, damaged saves) with random and partly broken answers. After every move it checks that nothing leaks into a prompt, nothing changes by saving and loading, and undoing leads back. The same seed repeats the same moves.
+
+Since 31 December 2026 the normal version is the same file as the test version. The last one before that is commit `6182138`.
