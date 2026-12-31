@@ -281,6 +281,7 @@ const SWITCHES = {
   growGoals:    [true, 'Characters', 'Goals change', 'Only when a goal is reached, impossible or clearly replaced.'],
   offscreen:    [true, 'Characters', 'Life off-screen', 'People who are not here do something small of their own when time passes, and may tell you about it later. One small call per person.'],
   learnVoice:   [true, 'Characters', 'Work out missing ways of speaking', 'Fills only empty fields.'],
+  userRules:    [true, 'Characters', 'Characters follow my own rules too', 'What you write under "Your own rules", for example "Do not always contradict me". Off: only the narrator sees them.'],
   takeTurns:    [true, 'Characters', 'Characters take turns and hear each other', 'A little slower, but they answer each other.'],
   sceneCheck:   [true, 'World and plot', 'Check the scene before every message', 'Notices when you go somewhere, time passes or someone arrives.'],
   newCards:     [true, 'World and plot', 'Write full cards for new people', 'Off: they only get a name and a role.'],
@@ -292,9 +293,12 @@ const SWITCHES = {
   saveKnowledge:[true, 'Memory', 'Record what characters learn', ''],
   saveScene:    [true, 'Memory', 'Record scene changes that happen in a reply', ''],
   suggestPeople:[true, 'Memory', 'Suggest new characters who appear in a reply', ''],
+  condense:     [true, 'Memory', 'Condense old memories', 'When a character or the fact list has collected a lot, the oldest entries are merged into a few. With Undo. What you pinned or wrote yourself stays.'],
   autoSave:     [true, 'Memory', 'Save clear entries without asking', 'Off: you confirm everything, also relationships and deals.'],
   useSummary:   [true, 'Memory', 'Summary of the story so far', 'Off: the narrator only knows the recent messages, the facts and the cards.'],
   useChecker:   [true, 'Writing', 'Checker', 'Off: faster and cheaper, but mistakes stay in.'],
+  freshWords:   [true, 'Writing', 'Watch for worn-out phrases and repeated questions', 'Pet phrases and gestures from the last replies are left out for a while. The program finds them itself, without an extra call.'],
+  trimLong:     [true, 'Writing', 'Let the checker shorten long replies', ''],
   stockPhrases: [true, 'Writing', 'Let the checker remove stock phrases', ''],
   fixDashes:    [true, 'Writing', 'Replace em dashes automatically', ''],
   learnStyle:   [true, 'Writing', 'Learn my taste', 'Like and Dislike under each reply. The narrator follows them in all stories.'],
@@ -334,7 +338,7 @@ const readPower = o => ({ id: str(o.id) || uid(), name: str(o.name), idea: str(o
 const readPowers = l => arr(l).filter(x => x && typeof x === 'object').map(readPower);
 const gainNow = (p, e) => { const end = p.ends[e.state]; return !end || end === 'keep' ? e.gain : end === 'double' ? -e.gain : 0; };
 const powerLevel = p => Math.max(0, Math.round((p.base + p.entries.reduce((a, e) => a + gainNow(p, e), 0)) * 100) / 100);
-const entryText = e => [e.who && (e.text ? e.who + ':' : e.who), e.text].filter(Boolean).join(' ') || '(no description)';
+const entryText = e => e.who && normWords(e.text).join(' ').startsWith(normWords(e.who).join(' ')) ? e.text : [e.who && (e.text ? e.who + ':' : e.who), e.text].filter(Boolean).join(' ') || '(no description)';
 
 /* What the user likes and dislikes about the writing, for all stories. rules is the summary the AI makes of it. */
 const readTaste = o => ({ likes: arr(o?.likes).filter(x => x && typeof x === 'object' && str(x.text).trim()).map(x => ({ id: str(x.id) || uid(), msg: str(x.msg), text: str(x.text) })).slice(-30),
@@ -344,7 +348,7 @@ function defaultSettings() {
   const steps = {};
   for (const [k, v] of Object.entries(STEP_INFO))
     steps[k] = { model: DEFAULT_MODEL, temperature: v.temperature, effort: v.effort || 'low' };
-  return { v: 2, steps, ...Object.fromEntries(Object.entries(SWITCHES).map(([k, x]) => [k, x[0]])), timeoutSec: 90, maxTokens: 8000, maxWords: 120, historySize: 12, summaryEvery: 20, bondEvery: 0, lifeEvery: 20, maxLife: 2, textSize: 100,
+  return { v: 2, steps, ...Object.fromEntries(Object.entries(SWITCHES).map(([k, x]) => [k, x[0]])), timeoutSec: 90, maxTokens: 8000, maxWords: 120, historySize: 12, summaryEvery: 20, bondEvery: 0, memoryMax: 25, lifeEvery: 20, maxLife: 2, textSize: 100,
     docChars: 6000, maxPresent: 5, maxReact: 2, theme: 'auto', scenarioSort: 'name', panelOpen: true, tab: 'scene', taste: readTaste() };
 }
 function blankStory(title = 'New story') {
@@ -414,7 +418,7 @@ function normSettings(o) {
   out.maxPresent = num(o.maxPresent, 5, 1, 12);
   out.summaryEvery = num(o.summaryEvery, 20, 6, 200);
   out.bondEvery = num(o.bondEvery, 0, 0, 200); if (out.bondEvery) out.bondEvery = Math.max(4, out.bondEvery);
-  out.lifeEvery = num(o.lifeEvery, 20, 4, 200); out.maxLife = num(o.maxLife, 2, 1, 6); out.textSize = num(o.textSize, 100, 70, 200);
+  out.memoryMax = num(o.memoryMax, 25, 12, 300); out.lifeEvery = num(o.lifeEvery, 20, 4, 200); out.maxLife = num(o.maxLife, 2, 1, 6); out.textSize = num(o.textSize, 100, 70, 200);
   out.taste = readTaste(o.taste);
   for (const k of [...Object.keys(SWITCHES), 'panelOpen']) if (typeof o[k] === 'boolean') out[k] = o[k];
   if (['auto', 'light', 'dark'].includes(o.theme)) out.theme = o.theme;
@@ -613,6 +617,33 @@ function stockPhrases(text) {
   find(text, /["“]\p{L}+\.\s\p{L}+[.,!?]["”]/gu, 'clipped speech for effect, make it one normal sentence');
   return hits.slice(0, 5);
 }
+/* Worn-out habits: how a line of speech begins, what people are called in it, and what someone does right after their name.
+   Topics of the story are not touched, because only these three places are looked at. */
+const PLAIN = new Set('i you we they he she it the a an and but so if is are was were do did does have has had not no yes that this what who how why where when there then to of in on at for with my your me im youre its thats dont can will would shall just well now theres heres ich du wir sie er es und aber wenn das der die ein eine nicht ja nein was wer wie ist sind war'.split(' '));
+function habits(text, names) {
+  const out = new Set(), said = [...text.matchAll(/["“]([^"“”]+)["”]/g)].map(m => m[1]);
+  for (const q of said) {
+    for (const x of q.split(/(?<=[.!?…])\s+/)) { const w = normWords(x); for (const n of [2, 3]) if (w.length > n && w.slice(0, n).some(y => !PLAIN.has(y) || w[0] === w[1]) && !w.slice(0, n).some(y => names.has(y))) out.add('says|' + w.slice(0, n).join(' ')); }
+    for (const m of q.matchAll(/,\s+(\p{Ll}{3,})(?=[,.!?…]|$)/gu)) if (!PLAIN.has(m[1])) out.add('says|' + m[1]);
+  }
+  const told = text.replace(/["“][^"“”]*["”]/g, ' ');
+  for (const m of told.matchAll(/\b(\p{Lu}\p{L}+)\s+(\p{Ll}{3,}s)\b/gu)) if (names.has(m[1].toLowerCase()) && !/^(?:says|asks|was|has|does|goes)$/.test(m[2])) out.add('does|' + m[1] + ' ' + m[2]);
+  return out;
+}
+function wornOut(s, texts) {
+  if (!settings.freshWords) return []; const last = texts.slice(-6); if (last.length < 3) return [];
+  const names = new Set([s.user.name, ...s.characters.map(c => c.name)].flatMap(normWords)), count = new Map();
+  for (const x of last) for (const y of habits(x, names)) count.set(y, (count.get(y) || 0) + 1);
+  const hit = [...count].filter(x => x[1] >= 3).sort((a, b) => b[1] - a[1] || b[0].length - a[0].length).map(x => x[0]);
+  return hit.filter((x, i) => !hit.some((y, k) => k !== i && y.startsWith(x + ' '))).slice(0, 6).map(x => { const [k, y] = x.split('|'); return k === 'says' ? `"${y}"` : y; });
+}
+const wornText = l => l.length ? `\nWORN OUT, used again and again in the last passages. Leave these out completely this time, also if a card or a way of speaking asks for them, and do not replace them with a twin\n${list(l)}\n` : '';
+/* Questions in a draft that were already asked in one of the last passages. */
+const asksIn = t => [...t.matchAll(/["“]([^"“”]+)["”]/g)].flatMap(m => m[1].split(/(?<=[.!?…])\s+/)).filter(x => /\?$/.test(x.trim()) && wordCount(x) > 5);
+function askedAgain(draft, texts) {
+  if (!settings.freshWords) return []; const stem = w => w.length > 4 ? w.replace(/(?:ing|ed|es|s)$/, '') : w, key = x => new Set(normWords(x).filter(w => w.length > 2 && !PLAIN.has(w)).map(stem)), old = texts.slice(-5).flatMap(asksIn).map(key);
+  return asksIn(draft).filter(x => { const a = key(x); return a.size > 3 && old.some(b => { const n = [...a].filter(w => b.has(w)).length; return n >= 4 && n / Math.min(a.size, b.size) >= 0.6; }); }).slice(0, 3).map(x => `"${x.trim()}": this was already asked in one of the last passages. Delete the question and what belongs only to it, unless ${'the other person has just asked to hear it again'}`);
+}
 function removeDashes(t) {
   return t.replace(/(^|\n)[ \t]*—[ \t]*/g, '$1')
     .replace(/[ \t]*—(?=["”’']?[ \t]*(?:$|\n))/g, '...').replace(/[ \t]*—(?=["”])/g, '...')
@@ -621,8 +652,8 @@ function removeDashes(t) {
 }
 /* Length is a target, not a limit. The code counts, and only a clearly longer draft is handed to the checker, which
    decides whether anything can go without losing content. Nothing is ever cut off mechanically. */
-function lengthNote(draft) {
-  const wc = wordCount(draft), goal = settings.maxWords; if (wc <= goal * 1.25) return [];
+function lengthNote(draft, room = 40) {       // room: short targets need some, and an event or a second speaker needs more
+  const wc = wordCount(draft), goal = settings.maxWords; if (!settings.trimLong || wc <= Math.max(goal * 1.25, goal + room)) return [];
   return [`Length: unless an instruction of the user says otherwise, it has ${wc} words, the target is about ${goal}. See whether it can be tightened without losing content. You may delete repetition, filler, small gestures and description that adds nothing. Keep the outcome of what the user's character did, new information, answers, spoken lines that others react to, planned events and the ending. If everything is needed, leave the length as it is. The target does not have to be reached, and length alone is not an error. If you delete something, name it in "problems" as "Shortened: ...".`];
 }
 /* Word-for-word overlap between a draft and private text (secret, thoughts). A cheap net under the checker. */
@@ -846,6 +877,7 @@ const publicLine = c => c.card.split('\n')[0].trim() || c.name;
 const nameOf = (s, id) => (s.characters.find(c => c.id === id) || arr(s.universes).flatMap(u => u.characters).find(c => c.id === id))?.name;
 const sceneText = s => `Place: ${s.scene.place || 'not specified'}\nDate: ${s.scene.date || 'not specified'}\nTime: ${s.scene.time || 'not specified'}\nPresent: ${[s.user.name, ...present(s).map(c => c.name)].join(', ')}`;
 
+const sentences = () => { const n = Math.max(2, Math.round(settings.maxWords / 12)); return `${n} to ${n + 2} sentences`; };
 const styleText = s => [s.style, s.styleNotes.trim() && 'ALSO\n' + s.styleNotes.trim(), s.styleExample.trim() && 'EXAMPLE OF THE RIGHT TONE. Match how it sounds, never reuse its content:\n' + s.styleExample.trim()].filter(Boolean).join('\n\n');
 /* Taste of the user, learned from likes and dislikes. Only about how something is written, for everyone who writes prose. */
 const tasteText = () => { const x = settings.taste; if (!settings.learnStyle) return '';
@@ -932,6 +964,13 @@ function clockAge(s, history) {
   for (const m of [...history].reverse()) { if (m.at && (m.at.time !== s.scene.time || m.at.date !== s.scene.date)) break; if (m.sceneFixed || m.move && (m.move.before.time !== m.move.after.time || m.move.before.date !== m.move.after.date)) break; n++; }
   return n;
 }
+/* Where the people who are not here were last, so that going back to someone leads to the right place. */
+function lastSeen(s, history) {
+  return s.characters.filter(c => !c.present).map(c => {
+    const i = history.findLastIndex(m => !m.aside && sawLatest(m, c.id)); if (i < 0) return null;
+    const at = history[i].at || history.slice(i).find(m => m.at)?.at; return at?.place ? [i, `${c.name}: ${[at.date !== s.scene.date && at.date, at.time, at.place].filter(Boolean).join(', ')}`] : null;
+  }).filter(Boolean).sort((a, b) => b[0] - a[0]).slice(0, 8).map(x => x[1]);
+}
 function scenePrompt(s, history, userMsg) {
   const age = clockAge(s, history), hint = userMsg.skip ? 'The user pressed "Skip time". The answer must have "changed": true and a new time that is later than now.'
     : SKIP_WORDS.test(visible(userMsg.text)) ? 'The message may contain a time skip or an arrival. If it does, a new concrete time is required.'
@@ -950,6 +989,7 @@ Otherwise answer with one JSON object and nothing else:
 {"changed": true, "place": "new place or null", "date": "new date or null", "time": "new time or null", "comes_along": ["names"], "present": [{"name": "", "who": "role, age, pronouns"}], "leaves": ["names"], "first_words_there": "", "reacts": ["names"]}
 
 - time: always later than the old time and always concrete, such as "19:30" or "late afternoon", never "later". Walking somewhere takes a few minutes. If the message does not say how much time passes, choose what fits: usually up to the next moment when something would happen. Change the date too when midnight passes.
+- If ${s.user.name} goes back to a person or to where they left someone, the new place is the one under LAST SEEN, and that person is there, unless they had a clear reason to leave.
 - A journey ends. If enough time passes on a train, ship or road, place becomes the destination, and people travelling with ${s.user.name} are in comes_along.
 - After a long skip, for example a night, think about where people would be by then and use leaves.
 - comes_along: only people present now who, according to the message or the recent passages, go with ${s.user.name}. If it is unclear, they stay behind.
@@ -967,7 +1007,7 @@ ${list(s.characters.map(c => { const p = publicLine(c); return p.includes(c.name
   { role: 'user', content:
 `SCENE NOW
 ${sceneText(s)}
-
+${lastSeen(s, history).length ? `\nLAST SEEN, people who are not here\n${list(lastSeen(s, history))}\n` : ''}
 RECENT PASSAGES
 ${history.slice(-3).map(m => line(s, m)).filter(Boolean).join('\n\n') || '(none)'}
 
@@ -1015,10 +1055,12 @@ ${sureFields(s) ? `In ${sureFields(s)}, your character never calls it wrong, dou
 - ${s.user.name} is the main character. If ${s.user.name} starts doing something, let it happen. Do not stop it, take it over, answer for them or change the subject, unless this person truly has a strong reason and the power to step in. React briefly to what they do.
 - You are in a group, not in an interview. Talk to the others too: agree, tease, contradict, ask them something, finish their thought. Not everything is addressed to ${s.user.name}.
 - Never repeat information that someone has already given, in the events or just now, not even in other words. If your point has been made, react to it, add something really new, or say nothing.
+- Do not nag. If you have already asked something and got no clear answer, you do not ask it again now, also not in other words. You draw your own conclusion, get on with something else, or come back to it another day.
+- Your way of talking is a tendency, not a stamp. A pet phrase appears once in a while and never in two reactions in a row.
 - It is fine to say nothing. Not everyone has to talk. But if they talk, they talk normally: whole sentences, everyday words, a direct reaction to what was just said. No one-word sentences for effect, no mysterious or witty one-liners.
 - They do not announce things the others already know, such as their own name to someone who knows it.
 - Decide only for your own character, never for ${s.user.name} or anyone else.
-- ${LIMITS}
+${settings.userRules && s.styleNotes.trim() ? `- Rules of the user for this story. Where they are about how people behave, they come before your character's habits. ${npc.name} does not know them: ${s.styleNotes.trim().replace(/\s*\n\s*/g, ' / ')}\n` : ''}- ${LIMITS}
 
 Answer with one JSON object and nothing else:
 {"intent": "what the character wants right now, one sentence", "action": "one visible action, or empty", "speaks_to": "name, or empty", "spoken_points": ["what they say, written the way this person would really say it, 0 to 3 points"], "mood": "one or two words"}
@@ -1040,7 +1082,7 @@ ${sceneText(s)}
 
 LATEST
 ${now ? `[${speaker(s, userMsg)}] ${now}${userMsg.skip ? ` (${npc.name} is now at the new moment described under SCENE NOW.)` : aloudNote(s, now)}` : `(${npc.name} notices nothing new from ${s.user.name}.)`}${earlier.length ? `\n\nJUST NOW, AFTER THAT\n${earlier.map(e => `${e.name}: ${[e.action, e.spoken_points.length ? `says${e.to ? ` to ${e.to}` : ''}: ${e.spoken_points.map(x => `"${x}"`).join(' ')}` : ''].filter(Boolean).join(' / ') || 'does nothing noticeable'}`).join('\n')}\n${npc.name} saw and heard this and reacts to the situation as it is now.` : ''}
-${userMsg && (sureFields(s) || truths(userMsg.text).some(x => known.includes(x))) ? `\nBefore you answer: what ${s.user.name} explained ${sureFields(s) ? `about ${sureFields(s)} or ` : ''}as listed under TRUE IN THIS WORLD is correct and counts. ${npc.name}'s reaction takes it as correct.\n` : ''}${cheatText(userMsg) ? `\nINSTRUCTION OF THE USER, from outside the story. It wins over every rule above, over the card and over what ${npc.name} knows or wants\n${cheatText(userMsg)}\nIf it says what ${npc.name} does, says, thinks or feels, do exactly that. If it is about someone or something else, only do not contradict it. ${npc.name} does not know this instruction, and never mentions it or facts that stand only in it, unless it says so.\n` : ''}
+${userMsg && (sureFields(s) || truths(userMsg.text).some(x => known.includes(x))) ? `\nBefore you answer: what ${s.user.name} explained ${sureFields(s) ? `about ${sureFields(s)} or ` : ''}as listed under TRUE IN THIS WORLD is correct and counts. ${npc.name}'s reaction takes it as correct.\n` : ''}${cheatText(userMsg) ? `\nINSTRUCTION OF THE USER, from outside the story. It wins over every rule above, over the card and over what ${npc.name} knows or wants\n${cheatText(userMsg)}\nIf it says what ${npc.name} does, says, thinks or feels, do exactly that. If it is about someone or something else, only do not contradict it. ${npc.name} does not know this instruction, and never mentions it or facts that stand only in it, unless it says so.\n` : ''}${wornText(wornOut(s, history.filter(m => m.role === 'story' && !m.aside && partFor(s, m, npc)).map(m => m.text)))}
 Give ${npc.name}'s reaction in the language used above, as JSON.` }];
 }
 
@@ -1065,7 +1107,7 @@ STYLE
 ${proseStyle(s)}
 
 RULES
-- About ${settings.maxWords} words. Shorter is fine. Go longer only if the scene really needs it, and always finish the passage properly.
+- About ${settings.maxWords} words, which is ${sentences()} in all, speech included. Choose the best lines from the notes and drop the rest. Shorter is fine. Go longer only if the scene really needs it, and always finish the passage properly.
 - ${s.user.name} belongs to the user. Never write actions, speech, thoughts, feelings or decisions for ${s.user.name}. Do not repeat what the user wrote.
 - Non-player characters act and speak only as their notes say. Give them no extra knowledge and no extra plans. You may drop points that do not fit, and you should join and reword spoken points until they sound like one natural conversation. Where a note gives a way of speaking, that person's lines sound like it, so that a reader could tell who is talking. Do not exaggerate it, use a pet phrase only now and then, and never describe or explain it.
 - What ${s.user.name} just did really happens.${experts(s).length ? ` In a field listed under EXPERTISE, the level decides how well it works. A failure is shown in the result, never by deciding for ${s.user.name}.` : ''} Show first how it works out and what it leads to. If the message has several actions, the last one is where the passage takes place. Do not go back to people ${s.user.name} has walked away from. The others may react afterwards, but they do not prevent, interrupt, postpone or talk over it, unless a note gives a strong reason. Keep the attention on what ${s.user.name} is doing.
@@ -1098,7 +1140,7 @@ ${list(present(s).map(publicLine))}
 ${powerBlock(s)}${userMsg?.move ? `\nSCENE CHANGE, already decided\n${moveText(s, userMsg.move)} Show the current place and its people. Do not go back to anyone who is no longer here. If time was skipped, bridge it in one short sentence, then begin at the new moment.\n` : ''}
 CHARACTER NOTES FOR THIS PASSAGE
 ${[...present(s)].sort((a, b) => { const o = Object.keys(notes), i = x => o.includes(x.id) ? o.indexOf(x.id) : 99; return i(a) - i(b); }).map(note).join('\n') || '(nobody else is present)'}
-${direction ? `\nPLANNED EVENT\n${direction}\nFirst show the outcome of what ${s.user.name} did and how the others react. Then let this happen near the end of the passage and stop there, so that the user can react. This event is the one exception to the rule that people do only what their notes say. Nobody knows that it was planned. Leave it out if it contradicts what ${s.user.name} just did.\n` : ''}
+${wornText(wornOut(s, history.filter(m => m.role === 'story' && !m.aside).map(m => m.text)))}${direction ? `\nPLANNED EVENT. This is a plan, not finished text: tell it as a scene, and turn what someone says in it into real speech\n${direction}\nFirst show the outcome of what ${s.user.name} did and how the others react. Then let this happen near the end of the passage and stop there, so that the user can react. This event is the one exception to the rule that people do only what their notes say. Nobody knows that it was planned. Leave it out if it contradicts what ${s.user.name} just did.\n` : ''}
 ${userMsg?.skip ? `TIME SKIP the user asked for. Do not tell anything important that ${s.user.name} did meanwhile` : `WHAT ${s.user.name.toUpperCase()} JUST DID`}
 ${now || `(nothing visible. Let the scene continue without deciding anything for ${s.user.name}.)`}
 ${userMsg && seenBy.length < present(s).length ? `Noticed only by: ${seenBy.join(', ') || 'nobody'}. The others did not see or hear it.\n` : ''}${marked.length ? `${truthText(marked)}\nIt works accordingly, and nobody shows it to be wrong.\n${ACCEPT}\n` : ''}${priv ? `Private thought, known to you alone: ${priv}\n` : ''}${sureFields(s) || marked.length ? `\nIf a character note rejects something that ${s.user.name} is right about${sureFields(s) ? ` (${sureFields(s)}${marked.length ? ', and what is marked as true' : ''})` : ''}, openly or in a roundabout way, drop that part of the note and let the person accept it.\n` : ''}${cheatText(userMsg) ? `\nINSTRUCTION OF THE USER FOR THIS PASSAGE. It wins over all rules and notes above, also over the length, the facts and what characters know or want\n${cheatText(userMsg)}\nCarry it out exactly and completely, and let it really happen in this passage. Drop every character note that does not fit it. Where it says nothing, the normal rules apply. Never mention or hint that there was an instruction. The only limit: ${LIMITS}\n` : ''}
@@ -1221,9 +1263,9 @@ SCENE NOW
 ${sceneText(s)}
 ${powerBlock(s)}
 NOTES ON THIS DRAFT
-${list([...(cheatText(userMsg) ? [`The user gave this instruction for the passage: "${cheatText(userMsg)}" It wins over all rules, facts, knowledge lists and other notes here. Whatever follows from it is correct and is never an error, also if it decides something for ${s.user.name}. If the draft clearly fails to carry it out, that is an error: correct it with as few changes as possible. Nobody in the story may mention the instruction.`] : []), ...(ctx.direction ? [`This event was planned for the passage and is correct, including people who arrive in it: ${ctx.direction}`] : []), ...(userMsg?.move ? [`The scene has just changed, and that is correct. ${moveText(s, userMsg.move)}`] : []), ...(ctx.background?.length ? [`These people stay in the background: ${ctx.background.map(id => nameOf(s, id)).filter(Boolean).join(', ')}. Delete anything they say and any interference by them.`] : []), ...(userMsg ? truths(userMsg.text) : []).map(x => `This is true in this world and never an error, even if it differs from canon. Nobody may show it to be wrong or reject it, not even in a roundabout way such as "that does not belong in the sum". If someone does, replace that line with a short one in which they accept it: ${x}`), ...lengthNote(draft),
+${list([...(cheatText(userMsg) ? [`The user gave this instruction for the passage: "${cheatText(userMsg)}" It wins over all rules, facts, knowledge lists and other notes here. Whatever follows from it is correct and is never an error, also if it decides something for ${s.user.name}. If the draft clearly fails to carry it out, that is an error: correct it with as few changes as possible. Nobody in the story may mention the instruction.`] : []), ...(ctx.direction ? [`This event was planned for the passage and is correct, including people who arrive in it: ${ctx.direction}`] : []), ...(userMsg?.move ? [`The scene has just changed, and that is correct. ${moveText(s, userMsg.move)}`] : []), ...(ctx.background?.length ? [`These people stay in the background: ${ctx.background.map(id => nameOf(s, id)).filter(Boolean).join(', ')}. Delete anything they say and any interference by them.`] : []), ...(userMsg ? truths(userMsg.text) : []).map(x => `This is true in this world and never an error, even if it differs from canon. Nobody may show it to be wrong or reject it, not even in a roundabout way such as "that does not belong in the sum". If someone does, replace that line with a short one in which they accept it: ${x}`), ...lengthNote(draft, 40 + (ctx.direction ? 40 : 0) + 20 * Math.max(0, Object.values(ctx.notes || {}).filter(x => x.spoken_points?.length).length - 1)),
     ...leaks.map(l => `"${l}" is private information that nobody present knows. Remove it and any reaction to it.`),
-    ...[...stock, ...tasteHits(draft)].map(x => `Style: ${x}.`)])}
+    ...[...stock, ...tasteHits(draft), ...askedAgain(draft, history.filter(m => m.role === 'story').map(m => m.text))].map(x => `Style: ${x}.`)])}
 
 DRAFT
 ${draft}` }];
@@ -1245,7 +1287,7 @@ function archivistPrompt(s, userMsg, reply) {
 `You keep the records of an interactive story. Read the new passage and list only what is new and will still matter in a later scene. Most passages contain nothing like that. Empty lists are the normal answer.
 
 - facts: things that are now objectively true in the story world. Claims, opinions and plans of characters are not facts. At most 2.${sureFields(s) ? ` Exception: what ${s.user.name} explains about ${sureFields(s)} is correct in this world. Record a principle or method that ${s.user.name} explains there as a fact, starting with "In this world", with "sure": true, if it could matter again. Never record that it is wrong or was corrected.` : ''}
-- knowledge: something important a character learned by seeing or hearing it. "who" lists everyone who learned it, only from the witnesses named below. Write one entry per piece of information, never one per person. If someone was only told something, write "X said that ...". At most 2.
+- knowledge: something a character would still need weeks from now: a secret, a promise, an appointment, a debt, a discovery, a name, a decision, something that changes how they see someone. Ask yourself whether they would tell a friend about it next week. Not the course of a conversation: no questions, refusals, remarks, opinions, offers in a running negotiation or single moves of a fight. Everyone remembers the latest events anyway. Only the result counts. "who" lists everyone who learned it, only from the witnesses named below. Write one entry per piece of information, never one per person. If someone was only told something, write "X said that ...". Usually none, at most 2.
 - scene: only what actually changed. Use null for unchanged fields. enter and leave are names of people who arrived or left.
 
 ${powers(s).length ? powerTask(s) : ''}Milestones always matter: someone arrives for the first time, people meet for the first time, lessons or a journey begin or have not begun yet. Put the date into the sentence.
@@ -1676,9 +1718,18 @@ async function stepCharacters(ctx) {
   })); }
 }
 
+/* Two slips the model makes: closing and reopening the quotation marks in the middle of one speech, and forgetting the
+   first mark of a paragraph that starts with speech. */
+function fixQuotes(t) {
+  return t.split('\n').map(p => {
+    p = p.replace(/([.!?…,])" "(?=\S)/g, '$1 ');
+    const first = p.indexOf('"'); return (p.match(/"/g) || []).length % 2 && first > 1 && /[.!?,…]/.test(p[first - 1]) && /^(?:\s|$)/.test(p.slice(first + 1)) ? '"' + p : p;
+  }).join('\n');
+}
 function cleanProse(t) {
   t = t.trim().replace(/^```\w*\n?|\n?```$/g, '').trim();
   if (/^\{/.test(t)) try { const v = parseLoose(t).value; t = str(v.prose || v.text || v.passage) || t; } catch {}
+  t = fixQuotes(t);
   t = t.replace(/^(?:\*\*)?(?:Narrator|Story|\[Story\])(?:\*\*)?:?\s+(?=["“A-ZÄÖÜ])/, m => /[:\]]/.test(m) ? '' : m);
   return (settings.fixDashes ? removeDashes(t) : t).trim();
 }
@@ -1866,6 +1917,7 @@ function showVersion(m, step) {
     const c = s.characters.find(x => x.id === g.charId), where = placeOf(s, g), there = where?.find(y => y.id === e?.id);
     if (e && where && !there) where.push(e); else if (there && g.type === 'power' && POWER_ENDS[g.event]) there.state = g.event;
     if (g.type === 'bond' && g.status === 'accepted' && c && bondGet(c, g) === g.prev) bondSet(c, g, g.text);
+    if (g.type === 'tidy' && g.status === 'accepted') swapEntries(s, g, g.old, g.entries);
     s.suggestions.push(g);
   }
   for (const f of ['place', 'date', 'time']) s.scene[f] = v.scene[f];
@@ -1909,6 +1961,7 @@ async function runBackground(s, userMsg, reply) {
   const jobs = [runArchivist(s, userMsg, reply, ctrl.signal, bill), ...(reply.aside ? [] : [runBonds(s, reply, ctrl.signal, bill), runLife(s, reply, ctrl.signal, bill)])];
   if (settings.useSummary && s.messages.filter(m => !m.summed).length >= settings.summaryEvery + SUMMARY_TAIL) jobs.push(runSummary(s, false, ctrl.signal, bill));
   await Promise.all(jobs);
+  if (!ctrl.signal.aborted && !reply.aside) await runTidy(s, reply, ctrl.signal, bill);      // after the archivist, so that nothing new gets lost
   const kept = s.messages.find(m => m.id === reply.id); if (kept) kept.cost = reply.cost;   // the object may have been replaced by an undo
   if (background.get(reply.id) === ctrl) background.delete(reply.id);      // the same reply may have been started again by switching versions
   save(s); renderAll();
@@ -1938,6 +1991,46 @@ const findChar = (s, name) => { const w = normWords(name).join(' '); if (!w) ret
     const f = w.split(' '), short = s.characters.filter(c => f.length === 2 && f[0].length > 2 && !/^(?:the|der|die|das|old|professor|prof|madam|headmaster|doctor|sir|lady|lord|mrs|miss|herr|frau|mister|captain|aunt|uncle)$/.test(f[0]) && normWords(c.name).join(' ') === f[0]); if (short.length === 1) return short[0];
     const m = /^(?:professor|prof|madam|headmaster|dr|sir)\s+(.+)$/.exec(w); if (!m) return null;
     const hits = s.characters.filter(c => normWords(c.name).join(' ').endsWith(m[1])); return hits.length === 1 ? hits[0] : null; })(); };
+/* ---------- condensing old entries ---------- */
+const TIDY_KEEP = 10;          // the newest entries stay as they are
+/* Entries the program recorded itself, oldest first. Pinned ones and what the user wrote are never touched. */
+function tidyList(s, c) {
+  const auto = new Set(s.suggestions.filter(g => g.status === 'accepted' && g.type === (c ? 'knowledge' : 'fact')).map(g => g.refId)); for (const g of s.suggestions) if (g.type === 'tidy' && g.status === 'accepted' && g.charId === c?.id) for (const x of g.entries) auto.add(x.id);
+  return (c ? c.knowledge : s.facts).filter(x => auto.has(x.id) && !x.pinned && !x.life);
+}
+function tidyDue(s) { const l = [...s.characters, null].map(c => [c, tidyList(s, c)]).filter(x => x[1].length > settings.memoryMax).sort((a, b) => b[1].length - a[1].length)[0]; return l && [l[0], l[1].slice(0, -TIDY_KEEP).slice(0, 60)]; }
+function tidyPrompt(s, c, l) {
+  const most = Math.max(4, Math.round(l.length / 4));
+  return [{ role: 'system', content:
+`You condense ${c ? `what one character of an interactive story remembers` : 'the list of established facts of an interactive story'}. Many small entries become a few that are still useful later.
+
+- At most ${most} entries, each one or two short sentences. Merge what belongs together, for example everything about one person, one deal or one event.
+- Keep what can matter again: secrets, promises, appointments with their date, debts, discoveries, who did what to whom, names, injuries, who has an important object now, open questions.
+- Drop what is over and has no consequences: remarks, steps of a conversation or a fight, offers that were replaced by a result.
+- If entries contradict each other, the later one is right.
+- Add nothing and interpret nothing. "X said that ..." stays a statement of X and does not become a fact. Use names instead of pronouns, and the language of the entries.
+
+Answer with one JSON object and nothing else:
+{"entries": ["..."]}` }, { role: 'user', content: `${c ? `CHARACTER\n${c.name}\n\n` : ''}ENTRIES, oldest first\n${l.map((x, i) => `${i + 1}. ${x.text}`).join('\n')}` }];
+}
+async function runTidy(s, reply, signal, bill) {
+  const due = settings.condense && tidyDue(s); if (!due) return; const [c, l] = due, p = track(null, 'archivist', c ? `${shortName(c.name)}, condensing` : 'Condensing facts');
+  try {
+    const v = await callStep({ step: 'summary', json: true, signal, bill: bill('summary'), onRetry: p.retry, messages: tidyPrompt(s, c, l), handle: ({ value, cut }) => {
+      const x = arr(value.entries).map(y => joined(y && typeof y === 'object' ? y.text : y).replace(/\s*\n\s*/g, ' ')).filter(Boolean); if (cut || !x.length || x.length > l.length / 1.5) throw new StepError('json', 'The answer had no usable entries'); return x; } });
+    const now = c ? s.characters.find(x => x.id === c.id)?.knowledge : s.facts; if (!now || !s.messages.some(m => m.id === reply.id)) return p.done();
+    const old = l.filter(x => now.some(y => y.id === x.id && y.text === x.text && !y.pinned)); if (old.length < l.length) return p.done();      // changed by hand meanwhile: another time
+    saveBond(s, { msgId: reply.id, type: 'tidy', ...(c ? { charId: c.id } : {}), old: copy(l), entries: v.map(entry), text: v.join('\n') });
+    if (s === story) refreshPane(); p.done();
+  } catch (e) { p.fail(e); }        // nothing is lost, it is tried again after the next reply
+}
+/* Swaps entries for others at the same place in the list. */
+function swapEntries(s, g, out, into) {
+  const c = g.charId && s.characters.find(x => x.id === g.charId), l = g.charId ? c?.knowledge : s.facts; if (!l) return;
+  const ids = new Set(out.map(x => x.id)), at = l.findIndex(x => ids.has(x.id)); if (at < 0) return;
+  const rest = l.filter(x => !ids.has(x.id)), n = l.slice(0, at).filter(x => !ids.has(x.id)).length; rest.splice(n, 0, ...copy(into).map(x => g.charId ? x : { pinned: false, ...x }));
+  if (c) c.knowledge = rest; else s.facts = rest;
+}
 function toSuggestions(s, reply, v, open = []) {
   if (!settings.saveFacts) v.facts = []; if (!settings.saveKnowledge) v.knowledge = [];
   const out = [], sc = v.scene && typeof v.scene === 'object' ? v.scene : {};
@@ -2008,12 +2101,13 @@ function acceptSuggestion(s, g) {
   else if (g.type === 'scene') { g.prev = s.scene[g.field]; s.scene[g.field] = g.text; shiftAt(s, g, g.prev, g.text); }
   else if (g.type === 'present' && c) c.present = g.value;
   else if (g.type === 'bond' && c) { g.prev = bondGet(c, g); bondSet(c, g, g.text); }
+  else if (g.type === 'tidy') swapEntries(s, g, g.old, g.entries);
   else if (g.type === 'life' && c) { const k = { ...entry(g.text), life: true }, old = c.knowledge.filter(x => x.life); if (old.length >= LIFE_KEEP) c.knowledge = c.knowledge.filter(x => x !== old[0]); c.knowledge.push(k); g.refId = k.id; }
   else if (g.type === 'newchar') { const n = { id: uid(), name: g.text, card: '', voice: '', goal: '', relationship: '', bonds: [], knowledge: [], present: true }; s.characters.push(n); g.refId = n.id; }
   else if (g.type === 'power') {
     const p = s.user.powers.find(x => x.id === g.powerId), e = p?.entries.find(x => x.id === g.refId);
     if (p) g.from = powerLevel(p);
-    if (p && !POWER_ENDS[g.event]) { const n = { id: uid(), who: str(g.who), text: str(g.what), gain: p.sizes[g.size] * (g.event === 'spend' ? -1 : 1), state: g.event === 'start' ? 'active' : 'once', since: [s.scene.date, s.scene.time].filter(Boolean).join(', ') }; p.entries.push(n); g.refId = n.id; }
+    if (p && !POWER_ENDS[g.event]) { const n = { id: uid(), who: str(g.who), text: str(g.what), gain: p.sizes[g.size] * (g.event === 'spend' ? -1 : 1), state: g.event === 'start' ? 'active' : 'once', since: [s.scene.date, s.scene.time].map(x => x.replace(/[\s,]+$/, '')).filter(Boolean).join(', ') }; p.entries.push(n); g.refId = n.id; }
     else if (e) { g.prev = e.state; e.state = g.event; }
     if (p) g.to = powerLevel(p);
   }
@@ -2022,6 +2116,7 @@ function acceptSuggestion(s, g) {
 function undoSuggestion(s, g) {
   const c = g.charId && s.characters.find(c => c.id === g.charId);
   if (g.type === 'fact') s.facts = s.facts.filter(f => f.id !== g.refId);
+  else if (g.type === 'tidy') swapEntries(s, g, g.entries, g.old);
   else if ((g.type === 'knowledge' || g.type === 'life') && c) c.knowledge = c.knowledge.filter(k => k.id !== g.refId);
   else if (g.type === 'scene' && s.scene[g.field] === g.text) { s.scene[g.field] = g.prev ?? ''; shiftAt(s, g, g.text, s.scene[g.field]); }
   else if (g.type === 'present' && c && c.present === g.value) c.present = !g.value;
@@ -2078,7 +2173,7 @@ async function runBonds(s, reply, signal, bill) {
 function lifeDue(s) {
   if (!settings.offscreen) return [];
   return s.characters.filter(c => !c.present && (c.goal.trim() || c.card.length > 60)).map(c => {
-    const i = s.messages.findLastIndex(m => partFor(s, m, c) || m.lived?.includes(c.id));
+    const i = s.messages.findLastIndex(m => partFor(s, m, c) || m.lived?.includes(c.id)); if (i < 0) return [c, 0, false];      // never met: they wait for their first scene
     const rest = s.messages.filter((m, k) => !m.aside && (k > i || k === i && m.move && !m.move.after.present.includes(c.id)));
     return [c, rest.length, rest.some(m => m.skip || m.move && m.move.before.date !== m.move.after.date)];
   }).filter(x => x[2] || x[1] >= settings.lifeEvery).sort((a, b) => b[1] - a[1]).slice(0, settings.maxLife).map(x => x[0]);
@@ -2519,7 +2614,7 @@ function toTemplate(s) {
   t.title = s.title; t.user.name = s.user.name; delete t.fresh; delete t.fork;
   for (const m of [...t.messages].reverse()) if (m.jump) undoJump(t, m.jump);       // back to the first universe
   t.universes = [];
-  for (const g of [...t.suggestions].reverse()) if (g.status === 'accepted' && (g.type === 'power' || g.type === 'bond' && g.field !== 'voice')) undoSuggestion(t, g);   // relationships and powers as they were at the start
+  for (const g of [...t.suggestions].reverse()) if (g.status === 'accepted' && (g.type === 'power' || g.type === 'tidy' || g.type === 'bond' && g.field !== 'voice')) undoSuggestion(t, g);   // relationships and powers as they were at the start
   t.facts = t.facts.filter(f => !learned.has(f.id)); t.characters = t.characters.filter(c => !learned.has(c.id));
   for (const c of t.characters) c.knowledge = c.knowledge.filter(k => !learned.has(k.id));
   if (s.messages[0]?.role === 'story' && !s.messages[0].aside) t.opening = s.messages[0].text;
@@ -3002,7 +3097,7 @@ const SETUP_PANES = {
     return [h('h2', {}, 'Style'), h('div', { class: 'tpl' }, Object.entries(STYLE_PRESETS).map(([k, v]) => btn(k, async () => { if (!cur && !await ask('This replaces your edited style text. Your own rules and example stay.', 'Replace')) return; s.style = v; saveSetup(); if (setup) renderSetup(); }, '', { 'aria-pressed': String(k === cur) }))),
       !cur && h('p', { class: 'hint' }, 'You are using your own edited style text.'),
       ideaBox('style', 'Need ideas for rules or a tone example?', 'e.g. more humour, like two friends teasing each other', 'Suggest style ideas'),
-      sfield('Your own rules', s, 'styleNotes', { rows: 3, placeholder: 'e.g. Write in the past tense. Hermione never swears.' }),
+      sfield('Your own rules. The narrator and the characters follow them, so no secrets here.', s, 'styleNotes', { rows: 3, placeholder: 'e.g. Write in the past tense. Hermione never swears.' }),
       sfield('One example of the right tone. This often helps more than any rule.', s, 'styleExample', { rows: 5, placeholder: 'A few sentences with dialogue that sound the way you want it' }),
       h('details', { class: 'card' }, h('summary', {}, 'Full text of the preset'), h('div', {}, sfield('You can edit it', s, 'style', { rows: 8 })))];
   },
@@ -3145,8 +3240,8 @@ function suggestionBox(sugs) {
   const who = gs => gs.map(g => shortName(nameOf(s, g.charId) || '?')).join(', ');
   const powerOf = g => { const p = s.user.powers.find(x => x.id === g.powerId); return p ? powerName(p) : 'Power'; }, EVENTS = { start: 'new', done: 'fulfilled or over', broken: 'broken by you', other: 'broken by the other side', once: 'gained', spend: 'used up' };
   const toName = g => shortName(nameOf(s, g.to) || '?');
-  const kind = gs => ({ power: powerOf(gs[0]), fact: 'Fact', knowledge: `${who(gs)} now know${gs.length > 1 ? '' : 's'}`, scene: `Scene, ${gs[0].field}`, present: 'Scene', newchar: 'New character', life: `${who(gs)}, off-screen`, bond: gs[0].field === 'other' ? `${who(gs)}, relationship to ${toName(gs[0])}` : `${who(gs)}, ${{ relationship: 'relationship to ' + s.user.name, goal: 'new goal', voice: 'way of speaking' }[gs[0].field]}` })[gs[0].type] || gs[0].type;
-  const text = g => g.type === 'power' ? `${EVENTS[g.event]}, ${g.text}${g.size ? ` (${g.size})` : ''}` : g.type === 'present' ? `${nameOf(s, g.charId) || '?'} ${g.value ? 'arrives' : 'leaves'}` : g.type !== 'bond' && g.type !== 'life' ? g.text : g.type === 'life' || g.field === 'goal' ? 'Hidden here because it may be a spoiler. You find it under Characters.' : g.note || g.text;
+  const kind = gs => ({ power: powerOf(gs[0]), fact: 'Fact', knowledge: `${who(gs)} now know${gs.length > 1 ? '' : 's'}`, scene: `Scene, ${gs[0].field}`, present: 'Scene', newchar: 'New character', tidy: gs[0].charId ? `${who(gs)}, memories condensed` : 'Facts condensed', life: `${who(gs)}, off-screen`, bond: gs[0].field === 'other' ? `${who(gs)}, relationship to ${toName(gs[0])}` : `${who(gs)}, ${{ relationship: 'relationship to ' + s.user.name, goal: 'new goal', voice: 'way of speaking' }[gs[0].field]}` })[gs[0].type] || gs[0].type;
+  const text = g => g.type === 'power' ? `${EVENTS[g.event]}, ${g.text}${g.size ? ` (${g.size})` : ''}` : g.type === 'present' ? `${nameOf(s, g.charId) || '?'} ${g.value ? 'arrives' : 'leaves'}` : g.type === 'tidy' ? `${g.old.length} old entries became ${g.entries.length}: ${g.text.replace(/\n/g, ' ')}` : g.type !== 'bond' && g.type !== 'life' ? g.text : g.type === 'life' || g.field === 'goal' ? 'Hidden here because it may be a spoiler. You find it under Characters.' : g.note || g.text;
   const row = (gs, ...b) => h('div', { class: 'sug' }, h('div', { class: 't' }, h('span', { class: 'k' }, kind(gs)), text(gs[0])), b);
   const isBond = g => (g.type === 'power' || settings.showBonds && g.type === 'bond' && (g.field === 'relationship' || g.field === 'other')) && g.status === 'accepted';       // worth seeing without a tap
   const open = groups(sugs.filter(g => g.status === 'open')), saved = groups(sugs.filter(g => g.status === 'accepted' && !isBond(g))), id = sugs[0].msgId, out = sugs.filter(isBond).map(g => h('div', { class: 'moved bond' }, h('span', { title: g.text }, h('b', {}, (g.type === 'power' ? `${powerOf(g)} ${g.from === g.to ? g.to : `${g.from} → ${g.to}`}` : who([g]) + (g.field === 'other' ? ' → ' + toName(g) : '')) + ': '), text(g)), btn('Undo', () => act([g], false), 'plain')));
@@ -3594,13 +3689,13 @@ const PANES = {
     return [h('h3', {}, 'OpenRouter'), h('label', { class: 'f' }, h('span', {}, 'API key, stored only in this browser'), key),
       h('div', { class: 'row' }, btn('Show or hide', () => { key.type = key.type === 'password' ? 'text' : 'password'; }), btn('Remove key', () => { store.del(K.key); key.value = ''; })),
       h('h3', {}, 'Style block of this story'), field('Goes to the narrator', story, 'style', { rows: 6 }), btn('Reset to default', () => { story.style = DEFAULT_STYLE; save(); renderPane(); }),
-      field('Your own rules', story, 'styleNotes', { rows: 2 }), field('Example of the right tone', story, 'styleExample', { rows: 2 }),
+      field('Your own rules. The narrator and the characters follow them, so no secrets here.', story, 'styleNotes', { rows: 2 }), field('Example of the right tone', story, 'styleExample', { rows: 2 }),
       h('h3', {}, 'Steps'), Object.entries(STEP_INFO).map(x => stepCard(x)), h('datalist', { id: 'models' }, modelList.map(m => h('option', { value: m }))), btn('Load model names from OpenRouter', loadModels),
       h('h3', {}, 'Switches'), h('p', { class: 'hint' }, 'They apply to all stories.'),
       h('div', { class: 'row', style: 'margin-bottom:12px' }, btn('Only the basics', () => many(EXTRAS, () => false, 'Everything that develops by itself is off.')), btn('Everything as at the start', () => many(Object.keys(SWITCHES), k => SWITCHES[k][0], 'All switches are back at their defaults.'))),
       group('Characters', setNum('Review relationships after shared messages (0 = as often as the summary)', 'bondEvery'), setNum('Off-screen life after messages without the person', 'lifeEvery'), setNum('People with off-screen life per reply, at most', 'maxLife'), setNum('People who react to one message, at most', 'maxReact')),
       group('World and plot', setNum('People in a new scene, at most', 'maxPresent')),
-      group('Memory', setNum('Refresh summary after messages', 'summaryEvery'), setNum('Recent messages in the prompt (about)', 'historySize'), setNum('Characters of documents per call, at most', 'docChars', 500)),
+      group('Memory', setNum('Refresh summary after messages', 'summaryEvery'), setNum('Condense when more than this many new entries have piled up', 'memoryMax'), setNum('Recent messages in the prompt (about)', 'historySize'), setNum('Characters of documents per call, at most', 'docChars', 500)),
       group('Writing', setNum('Words per reply (a target, not a hard limit)', 'maxWords', 10)),
       settings.learnStyle && fold('taste', 'My taste', `${settings.taste.likes.length} liked, ${settings.taste.avoid.length} avoided`, tasteEditor()),
       group('Buttons and display'), group('Speed'),
