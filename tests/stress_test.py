@@ -3,6 +3,7 @@
 import os,sys,shutil,tempfile
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 from playwright.sync_api import sync_playwright
+import ready
 CHROME=next((x for x in ('/usr/bin/google-chrome','/usr/bin/chromium') if os.path.exists(x)),None)
 nums=[int(x) for x in sys.argv[1:] if x.isdigit()]+[None]*3
 RUNS,MOVES,SEED=nums[0] or 10,nums[1] or 60,nums[2] or 1

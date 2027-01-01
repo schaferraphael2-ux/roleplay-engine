@@ -9,6 +9,7 @@ Both print only failures and a count. Nothing goes to the real model or to GitHu
 - `mock.js`: the fake model. It recognises a step by the start of its system prompt, so update it when a prompt's first words change. `R.<step>` sets an answer, `D.<step>` a delay, `calls` records every prompt.
 - `story.json`: the story the tests play in.
 - `old-save.json`: a save from the first version, to prove that old stories still load.
+- `ready.py`: every goto and reload waits until the engine has opened its storage.
 - Screenshots land in `/tmp/rpe-*.png`.
 
 ## Test version
@@ -18,6 +19,7 @@ Both print only failures and a count. Nothing goes to the real model or to GitHu
     python3 engine_test.py beta          # all checks, on the test version (beta_checks.py now runs for both)
     python3 sync_test.py beta
     python3 beta_storage_test.py         # both versions in one browser
+    python3 vault_test.py beta           # the big storage: moving over, closing mid-save, tabs, refusals
     python3 engine_test.py beta travel   # only checks whose name contains "travel"
 
 ## Stress test

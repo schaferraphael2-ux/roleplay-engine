@@ -3,6 +3,7 @@ os.chdir(os.path.dirname(os.path.abspath(__file__)))
 CHROME=next((x for x in ('/usr/bin/google-chrome','/usr/bin/chromium') if os.path.exists(x)),None)
 import json,base64,hashlib,re
 from playwright.sync_api import sync_playwright
+import ready
 MOCK=open('mock.js').read().replace("window.fetch=async(u,o)=>{","const rf=window.fetch.bind(window);window.fetch=async(u,o)=>{ if(String(u).includes('api.github.com')) return rf(u,o);")
 files={};log=[];mode={'v':'ok','private':True,'list':None}
 sha=lambda b:hashlib.sha1(b'blob %d\0'%len(b)+b).hexdigest()
@@ -68,7 +69,7 @@ with sync_playwright() as p:
         mode['v']=m;x=A.evaluate(S);ok(m+' safe',A.evaluate('index.length')==2 and x.startswith('bad'),x)
     mode['v']='ok';A.evaluate(S)
     # unreadable local story must not delete the cloud copy
-    k=len(files);A.evaluate("()=>{const id=index[1].id;localStorage.removeItem(K.story(id));delete mem[K.story(id)];cache.delete(id);saveIndex()}");A.evaluate(S);ok('lost local comes back',len(files)==k and A.evaluate('index.filter(x=>loadStory(x.id)).length')==2)
+    k=len(files);A.evaluate("()=>{const id=index[1].id;store.del(K.story(id));cache.delete(id);saveIndex()}");A.evaluate(S);ok('lost local comes back',len(files)==k and A.evaluate('index.filter(x=>loadStory(x.id)).length')==2)
     # delete
     A.evaluate('()=>showStories()');A.click('#dlg .danger');A.click('#dlg .primary');A.evaluate(S);ok('deleted in cloud',sum(k.startswith('stories/') for k in files)==1,list(files));B.evaluate(S);ok('deleted on B',B.evaluate('index.length')==1)
     # run in progress on B while A pushes

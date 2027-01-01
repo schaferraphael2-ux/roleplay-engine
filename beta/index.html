@@ -62,7 +62,7 @@ main{flex:1;min-height:0;display:flex;position:relative}
 .vers{display:inline-flex;align-items:center;font-variant-numeric:tabular-nums}.vers button{min-width:44px;font-size:1.4rem;line-height:1}
 .msg.aside{border-left:3px solid var(--line);padding-left:14px}.msg.aside .body{font-style:italic}
 .worlds{text-align:center;color:var(--dim);font-size:.88rem;margin:26px 0 16px;display:flex;align-items:center;gap:12px}.worlds:before,.worlds:after{content:'';flex:1;border-top:1px solid var(--line)}
-.switch{margin-bottom:10px}.switch .hint{margin:0 0 0 32px}.ticks{margin-bottom:14px}.grow{flex:1;min-width:0;overflow-wrap:anywhere}.others .item .f{flex:1;margin:0}#testBar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap;padding:12px 16px;background:var(--warn-bg);color:var(--warn);border-top:1px solid var(--warn)}#betaTag{font-size:.8rem;color:var(--warn);background:var(--warn-bg);border-radius:8px;padding:3px 9px;white-space:nowrap}
+.switch{margin-bottom:10px}.switch .hint{margin:0 0 0 32px}.ticks{margin-bottom:14px}.grow{flex:1;min-width:0;overflow-wrap:anywhere}.others .item .f{flex:1;margin:0}#opening{position:fixed;left:50%;top:30%;transform:translateX(-50%);z-index:20;max-width:min(90vw,460px);padding:16px 20px;border:1px solid;border-radius:10px}#testBar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap;padding:12px 16px;background:var(--warn-bg);color:var(--warn);border-top:1px solid var(--warn)}#betaTag{font-size:.8rem;color:var(--warn);background:var(--warn-bg);border-radius:8px;padding:3px 9px;white-space:nowrap}
 .acts .fixed{color:var(--accent);font-weight:600}
 .flag{font-size:.88rem;color:var(--warn);background:var(--warn-bg);border-radius:8px;padding:6px 12px;margin-top:6px}
 .sugs{border:1px solid var(--line);background:var(--surface);border-radius:10px;margin-top:8px;padding:4px 6px 6px 14px}
@@ -390,7 +390,8 @@ She pushed a bowl of soup across to the free chair. "Sit down before it gets col
 
 /* =====================================================================
    2. STORAGE. The API key lives under its own localStorage entry and is
-      never part of a story or of the settings object.
+      never part of a story or of the settings object. Small things (key, settings, sync access) stay in
+      localStorage, everything that grows lives in the vault, see below.
    ===================================================================== */
 /* The test version under /beta/ has its own entries, so it can never change what belongs to the normal version. */
 const BETA = /\/beta\//.test(location.pathname), LIVE_PRE = 'rpe.', PRE = BETA ? 'rpebeta.' : LIVE_PRE;
@@ -402,11 +403,123 @@ function roomFor(k, v) { if (!BETA) return true; let n = 0; for (let i = 0; i < 
 let storageOk = true;
 const mem = {};
 const store = {
-  get(k) { if (k in mem) return mem[k]; try { return localStorage.getItem(k); } catch { return null; } },      // mem only holds what the browser could not save
-  set(k, v) { try { if (!roomFor(k, v)) { mem[k] = v; return false; } localStorage.setItem(k, v); delete mem[k]; return true; } catch { mem[k] = v; return false; } },
-  del(k) { delete mem[k]; try { localStorage.removeItem(k); } catch {} },
+  get(k) { if (vault.on && isBig(k)) return vault.map.get(k)?.v ?? null; if (k in mem) return mem[k]; try { return localStorage.getItem(k); } catch { return null; } },      // mem only holds what the browser could not save
+  set(k, v) {
+    if (vault.on && isBig(k)) { vaultPut(k, v); return !vault.full; }
+    do { try { if (roomFor(k, v)) { localStorage.setItem(k, v); delete mem[k]; return true; } } catch {} } while (spareBackup());
+    mem[k] = v; return false;
+  },
+  del(k) { if (vault.on && isBig(k)) return vaultPut(k, null); delete mem[k]; try { localStorage.removeItem(k); } catch {} },
 };
 try { localStorage.setItem(PRE + 'test', '1'); localStorage.removeItem(PRE + 'test'); } catch { storageOk = false; }
+
+/* The vault: stories, their list, scenarios, the setup draft and the state of the sync live in IndexedDB, which has room
+   for hundreds of megabytes. The whole engine reads and writes without waiting, so everything is also kept in memory (map)
+   and written behind (todo -> busy -> saved). Each entry is { k, v: text, t: time of writing }.
+   - Closing the page: what is not confirmed yet is also put into localStorage ("late") and taken over at the next start.
+   - Other tabs hear about every change through a channel. A tab that was asleep compares the revision when it wakes up.
+   - The first start copies everything over. The old entries in localStorage stay untouched as a backup.
+   - If IndexedDB is not available, vault.on stays false and everything works with localStorage, as before. */
+const vault = { on: false, db: null, map: new Map(), todo: new Map(), busy: null, full: false, rev: '', channel: null, note: '' };
+const LATE = PRE + 'late.', MOVED = PRE + 'moved', vaultName = pre => pre + 'vault';
+const isBig = k => k === K.index || k === K.templates || k === K.cloudState || k === K.draft || k.startsWith(K.story(''));
+const vaultOpen = (name, create = true) => new Promise((ok, no) => {
+  const r = indexedDB.open(name, 1), timer = setTimeout(() => no(new Error('no answer')), 8000);
+  r.onupgradeneeded = () => { if (create) r.result.createObjectStore('data', { keyPath: 'k' }); else r.transaction.abort(); };
+  r.onsuccess = () => { clearTimeout(timer); r.result.onversionchange = () => r.result.close(); ok(r.result); };
+  r.onerror = () => { clearTimeout(timer); no(r.error); };
+});
+/* One transaction: work gets the object store, the result counts only once everything is really saved. */
+const vaultDo = (db, mode, work) => new Promise((ok, no) => {
+  const x = db.transaction('data', mode); let out; x.oncomplete = () => ok(out); x.onabort = x.onerror = () => no(x.error || new Error('not saved'));
+  work(x.objectStore('data'), v => { out = v; }, x);
+});
+const vaultAll = db => vaultDo(db, 'readonly', (d, done) => { const r = d.getAll(); r.onsuccess = () => done(new Map(r.result.map(x => [x.k, x]))); });
+function vaultPut(k, v) {
+  const old = vault.map.get(k); if ((old?.v ?? null) === v) return;
+  const x = { k, v, t: Math.max(Date.now(), (old?.t || 0) + 1) };
+  if (v === null) { vault.map.delete(k); try { localStorage.setItem(LATE + k, x.t + '|'); } catch {} } else vault.map.set(k, x);
+  vault.todo.set(k, x); vault.channel?.postMessage({ x }); vaultSave();
+}
+async function vaultSave() {
+  if (vault.busy || !vault.todo.size) return;
+  const batch = vault.busy = vault.todo, rev = uid(); vault.todo = new Map();
+  const write = () => vaultDo(vault.db, 'readwrite', d => { for (const x of batch.values()) if (x.v === null) d.delete(x.k); else d.put(x); d.put({ k: '#rev', v: rev, t: 0 }); });
+  try {
+    try { await write(); } catch (e) { if (e?.name !== 'InvalidStateError') throw e; vault.db = await vaultOpen(vaultName(PRE)); await write(); }      // the browser had closed the connection
+    vault.rev = rev; vault.channel?.postMessage({ rev }); vault.full = false;
+    for (const k of batch.keys()) if (!vault.todo.has(k)) try { localStorage.removeItem(LATE + k); } catch {}
+    vault.busy = null; vaultSave();
+  } catch (e) {      // nothing is lost: it stays in memory and is tried again
+    for (const [k, x] of batch) if (!vault.todo.has(k)) vault.todo.set(k, x);
+    vault.busy = null; if (!vault.full) showError(e?.name === 'QuotaExceededError' ? 'This device has no room left, so the latest changes are not saved yet. Free some space and leave this page open, it keeps trying.' : 'The latest changes could not be saved yet. Leave this page open, it keeps trying.');
+    vault.full = true; setTimeout(vaultSave, 5000);
+  }
+}
+/* The page may be closed at any moment now. */
+function keepLate() {
+  if (vault.on) for (const [k, x] of [...(vault.busy || []), ...vault.todo]) { const v = x.t + '|' + (x.v ?? ''); try { if (roomFor(LATE + k, v)) localStorage.setItem(LATE + k, v); } catch {} }
+}
+/* Small things must always find room in localStorage. If not, the old copies of stories make way, the biggest first. They are safe in the vault. */
+function spareBackup() {
+  if (!vault.on) return false; let big = '', n = 0;
+  try { for (const k of Object.keys(localStorage)) if (k.startsWith(K.story('')) && localStorage.getItem(k).length > n) { big = k; n = localStorage.getItem(k).length; } if (big) localStorage.removeItem(big); } catch { return false; }
+  return !!big;
+}
+/* Something was changed in another tab. */
+function vaultHear(x) {
+  if (vault.map.get(x.k)?.t > x.t) return;
+  if (x.v === null) vault.map.delete(x.k); else vault.map.set(x.k, x);
+  if (ready) otherTab({ key: x.k, newValue: x.v });
+}
+async function vaultLook() {
+  if (!vault.on || vault.busy || vault.todo.size) return;
+  try {
+    const rev = await vaultDo(vault.db, 'readonly', (d, done) => { const r = d.get('#rev'); r.onsuccess = () => done(r.result?.v || ''); }); if (rev === vault.rev) return;
+    const t0 = Date.now(), all = await vaultAll(vault.db), last = k => k === K.index ? 1 : 0; vault.rev = all.get('#rev')?.v || '';
+    const gone = [...vault.map.values()].filter(x => !all.has(x.k) && x.t < t0 && !vault.todo.has(x.k) && !vault.busy?.has(x.k)).map(x => ({ k: x.k, v: null, t: x.t }));
+    for (const x of [...gone, ...[...all.values()].filter(x => isBig(x.k) && x.v !== vault.map.get(x.k)?.v)].sort((a, b) => last(a.k) - last(b.k))) vaultHear(x);
+  } catch {}
+}
+const oldEntries = () => { const l = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (isBig(k)) l.push([k, localStorage.getItem(k)]); } return l; };
+const parsed = (t, d) => { try { return JSON.parse(t) ?? d; } catch { return d; } };
+/* An older version of the engine was still open somewhere, or was used once more, after everything had moved. Its changes come along,
+   and if the same story was changed on both sides, both are kept. */
+function catchUp(all, t) {
+  const was = all.get('#moved'), now = localStorage.getItem(K.index); if (!now || now === was.v) return [];
+  const then = new Map(arr(parsed(was.v, [])).map(x => [x?.id, x.updatedAt])), out = [];
+  for (const x of arr(parsed(now, []))) {
+    const raw = x?.id && then.get(x.id) !== x.updatedAt && localStorage.getItem(K.story(x.id)); if (!raw) continue;
+    const s = parsed(raw, null), mine = all.get(K.story(x.id)); if (!s) continue;
+    const at = mine && parsed(mine.v, {}).updatedAt; if (at === s.updatedAt) continue;
+    if (!mine || at === then.get(x.id)) { out.push({ k: K.story(x.id), v: raw, t }); continue; }
+    s.id = uid(); s.title = str(s.title) + ' (from the older version)'; out.push({ k: K.story(s.id), v: JSON.stringify(s), t });
+  }
+  return [...out, { k: '#moved', v: now, t: was.t }];
+}
+async function vaultStart() {
+  if (!storageOk || !globalThis.indexedDB) throw new Error('not available');
+  const db = vault.db = await vaultOpen(vaultName(PRE)), t = Date.now(); let moved = null;
+  try { vault.channel = new BroadcastChannel(vaultName(PRE)); } catch {}
+  const early = []; if (vault.channel) vault.channel.onmessage = e => early.push(e.data);
+  const all = await vaultDo(db, 'readwrite', (d, done, x) => { const r = d.getAll(); r.onsuccess = () => { try {
+    const all = new Map(r.result.map(x => [x.k, x])), put = x => { all.set(x.k, x); d.put(x); };
+    if (!all.has('#moved')) { moved = oldEntries(); for (const [k, v] of moved) if (!all.has(k)) put({ k, v, t }); else moved = moved.filter(y => y[0] !== k); put({ k: '#moved', v: localStorage.getItem(K.index) || '', t }); }
+    else for (const y of catchUp(all, t)) put(y);
+    for (const k of Object.keys(localStorage)) if (k.startsWith(LATE)) {
+      const raw = localStorage.getItem(k), i = raw.indexOf('|'), id = k.slice(LATE.length), at = +raw.slice(0, i), v = raw.slice(i + 1); if (!(at > (all.get(id)?.t || 0))) continue;
+      if (v) put({ k: id, v, t: at }); else { all.delete(id); d.delete(id); }
+    }
+    done(all);
+  } catch (e) { x.abort(); } }; });
+  if (moved?.length) { const check = await vaultAll(db); if (moved.some(([k, v]) => check.get(k)?.v !== v)) { await vaultDo(db, 'readwrite', d => d.clear()); throw new Error('The copy was not complete.'); } }
+  for (const k of Object.keys(localStorage)) if (k.startsWith(LATE)) localStorage.removeItem(k);
+  if (moved && localStorage.getItem(MOVED) && moved.length) vault.note = `The browser had lost the big storage. This is the backup of ${when(+localStorage.getItem(MOVED))}, newer changes are missing here.`;
+  if (moved || !localStorage.getItem(MOVED)) try { localStorage.setItem(MOVED, String(t)); } catch {}
+  vault.rev = all.get('#rev')?.v || ''; for (const [k, x] of all) if (isBig(k)) vault.map.set(k, x);
+  const hear = m => { if (m.x) vaultHear(m.x); if (m.rev) vault.rev = m.rev; }; early.forEach(hear); if (vault.channel) vault.channel.onmessage = e => hear(e.data);
+  vault.on = true; if (navigator.userAgentData) navigator.storage?.persist?.().catch(() => {});      // asks the browser not to clear it away. Firefox would show a question, so not there
+}
 
 const readJSON = (k, d) => { try { return JSON.parse(store.get(k)) ?? d; } catch { return d; } };
 const str = v => typeof v === 'string' ? v : v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
@@ -502,10 +615,11 @@ if (BETA && storageOk && !store.get(K.settings)) {      // first start: take ove
 }
 if (store.get(PRE + 'testbackup')) { store.set(K.settings, store.get(PRE + 'testbackup')); store.del(PRE + 'testbackup'); }      // a self-test was interrupted
 let settings = normSettings(readJSON(K.settings, null));
-let index = arr(readJSON(K.index, [])).filter(x => x && x.id);
+let index = [], ready = false;      // filled by start(), once the vault is open
 /* Scenarios, called templates in the data: saved setups, each a story without messages, sorted into folders. at = last change. */
 const readScenario = t => ({ id: str(t.id) || uid(), name: str(t.name) || 'Scenario', folder: str(t.folder).trim(), at: num(t.at, 0, 0, 1e15), setup: normStory(t.setup) });
-let templates = arr(readJSON(K.templates, [])).flatMap(t => { try { return [readScenario(t)]; } catch { return []; } });
+const readTemplates = () => arr(readJSON(K.templates, [])).flatMap(t => { try { return [readScenario(t)]; } catch { return []; } });
+let templates = [];
 const saveTemplates = () => { cloudSoon(); return store.set(K.templates, JSON.stringify(templates)); };
 let story;                       // the open story
 const cache = new Map();         // id -> story object, so background work and the UI share one object
@@ -520,7 +634,7 @@ function writeStory(s) {
   if (!ok && storageOk) { // storage full: drop the debug data of old replies first
     s.messages.slice(0, -20).forEach(m => delete m.trace);
     ok = store.set(K.story(s.id), JSON.stringify(s));
-    if (!ok) showError('The browser storage is full, so the latest changes are not saved. Export the story and delete old ones.');
+    if (!ok && !vault.on) showError('The browser storage is full, so the latest changes are not saved. Export the story and delete old ones.');
   }
   const i = index.find(x => x.id === s.id);
   i.title = s.title; i.updatedAt = s.updatedAt;
@@ -543,6 +657,7 @@ const saveSettings = () => { store.set(K.settings, JSON.stringify(settings)); cl
 function slim(s) { s.messages.slice(0, -20).forEach(m => { delete m.trace; if (m.cost) delete m.cost.calls; }); return s; }
 /* Is there room for so many more characters? If not, the stories of this version are slimmed first. Stories of the other version are never touched. */
 function makeRoom(size) {
+  if (vault.on) return true;
   const fits = () => roomFor(K.story('new'), 'x'.repeat(size)); if (fits()) return true;
   for (const x of [...index].sort((a, b) => (store.get(K.story(b.id)) || '').length - (store.get(K.story(a.id)) || '').length)) { const s = loadStory(x.id); if (!s || held.has(x.id)) continue; slim(s); writeStory(s); if (fits()) return true; }
   return false;
@@ -4233,15 +4348,18 @@ function showStories() {
     h('p', { class: 'hint' }, 'One file with all stories, scenarios and settings. Keep it in Google Drive or another cloud and load it on the other device. Your API key is never in it.' + (+store.get(K.saved) ? ` Last saved here: ${when(+store.get(K.saved))}.` : '')));
 }
 /* Test version: takes copies of stories and scenarios from the normal version. It only ever reads there. */
-const liveJSON = (k, d) => { try { return JSON.parse(localStorage.getItem(LIVE_PRE + k)) ?? d; } catch { return d; } };
-function showCopy() {
-  const l = arr(liveJSON('index', [])).filter(x => x?.id && localStorage.getItem(LIVE_PRE + 'story.' + x.id)), t = arr(liveJSON('templates', [])).filter(x => x?.setup && !templates.some(y => y.id === x.id));
+async function liveData() {
+  let all = null; if (localStorage.getItem(LIVE_PRE + 'moved')) try { const db = await vaultOpen(vaultName(LIVE_PRE), false); all = await vaultAll(db); db.close(); } catch {}
+  const get = k => all ? all.get(LIVE_PRE + k)?.v ?? null : localStorage.getItem(LIVE_PRE + k); return { get, json: k => arr(parsed(get(k), [])) };
+}
+async function showCopy() {
+  const live = await liveData(), l = live.json('index').filter(x => x?.id && live.get('story.' + x.id)), t = live.json('templates').filter(x => x?.setup && !templates.some(y => y.id === x.id));
   const which = tickList([...l.map(x => [x.id, x.title]), ...(t.length ? [['*', `Scenarios (${t.length})`]] : [])], [l[0]?.id, '*']);
   openDialog('Copy from the normal version', h('p', { class: 'hint' }, l.length || t.length ? 'You get copies. Whatever you do with them here, the originals stay as they are.' : 'Nothing was found in this browser. In the normal version, use Save everything, then Load save here.'), which.el,
     (l.length > 0 || t.length > 0) && btn('Copy', () => {
       const ids = which.get(), got = [], full = []; $('#dlg').close();
       for (const x of l) if (ids.includes(x.id)) try {
-        const s = normStory(JSON.parse(localStorage.getItem(LIVE_PRE + 'story.' + x.id))); s.id = uid(); s.updatedAt = Date.now(); slim(s);
+        const s = normStory(JSON.parse(live.get('story.' + x.id))); s.id = uid(); s.updatedAt = Date.now(); slim(s);
         if (!makeRoom(JSON.stringify(s).length)) { full.push(s.title); continue; } addStory(s); got.push(s);
       } catch { full.push(x.title); }
       if (ids.includes('*')) { templates = [...templates, ...t.flatMap(x => { try { return [readScenario(x)]; } catch { return []; } })]; saveTemplates(); }
@@ -4486,7 +4604,7 @@ function testStory() {
 }
 const testIdle = async () => { for (let i = 0; i < 1500 && (run || background.size); i++) await new Promise(z => setTimeout(z, 200)); };
 async function testSay(text, cheat) { $('#input').value = text; if (cheat) showCheat(true, cheat); const n = story.messages.length; await send(); await testIdle(); if (story.messages.length < n + 2) throw new Error('no reply'); }
-const BUILD = 16;      // goes up when prompts change, so that results can be compared
+const BUILD = 17;      // goes up when prompts change, so that results can be compared
 const TEST_STEPS = [
   ['relationships', async () => { await workOutBonds(); }],
   ['power', async () => { const p = readPower({ idea: 'Whenever I seal a deal with a handshake, I get a part of what the other person can do. Nobody else knows.' }); story.user.powers.push(p); await workOutPower(story, p, () => save(), () => {}, (x, bad) => { if (bad) throw new Error(x); }); if (!p.rules.trim() && !story.user.powers[0].rules.trim()) throw new Error('no rules'); }],
@@ -4637,14 +4755,15 @@ for (const q of ['#input', '#cheat']) $(q).addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || settings.enterSends && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); send(); }
 });
 $('#pane').addEventListener('input', hideToast);
-addEventListener('pagehide', flush);
-document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); if (cloudOn()) cloudSync(); });
+addEventListener('pagehide', () => { flush(); keepLate(); });
+addEventListener('pageshow', e => { if (e.persisted && ready) vaultLook(); });
+document.addEventListener('visibilitychange', async () => { if (!ready) return; if (document.hidden) { flush(); keepLate(); } else await vaultLook(); if (cloudOn()) cloudSync(); });
 $('#cloudBtn').onclick = showStories;
 /* Several tabs share one storage. What another tab has saved is taken over, unless something is unfinished here. */
 function otherTab(e) {
   if (!e.key) return;
   if (setup) { if (story && e.key === K.story(story.id) && !setup.isNew && !setup.scn) showError('This story was changed in another tab. Reload this page before you continue, or one version will overwrite the other.'); return; }
-  if (e.key === K.templates) templates = arr(readJSON(K.templates, [])).flatMap(t => { try { return [readScenario(t)]; } catch { return []; } });
+  if (e.key === K.templates) templates = readTemplates();
   else if (e.key === K.settings) { const { tab, panelOpen } = settings; settings = normSettings({ ...readJSON(K.settings, null), tab, panelOpen }); applyTheme(); if (!$('#pane').contains(document.activeElement)) renderPanel(); }
   else if (e.key === K.index) {
     const l = arr(readJSON(K.index, [])).filter(x => x?.id); index = [...l, ...index.filter(x => !l.some(y => y.id === x.id) && store.get(K.story(x.id)))];
@@ -4654,21 +4773,40 @@ function otherTab(e) {
     cache.delete(id); if (s === story) { draftOf.set(id, $('#input').value); cheatOf.set(id, $('#cheat').value); story = null; openStory(id); }
   }
 }
-addEventListener('storage', otherTab);
+addEventListener('storage', e => { if (ready && !(vault.on && isBig(e.key || ''))) otherTab(e); });
 
 applyTheme();
-const firstBeta = BETA && !index.length;
 if (BETA) { $('#betaTag').hidden = false; document.title = 'Test: Roleplay Engine'; }
 if (innerWidth < 900) settings.panelOpen = false;
-while (index.length && !loadStory(index[0].id)) index.shift();
-if (!index.length) addStory(starterStory());
-story = loadStory(index[0].id);
-renderPanel(); renderAll(true);
-if (firstBeta && arr(liveJSON('index', [])).length) showCopy();
-if (store.get(K.key) && settings.fairFast) fetchModels().catch(() => {});   // prices for the provider limit
-if (cloudOn()) cloudSync();
-if (!storageOk) showError('This browser does not allow saving for this file. Export your story before you close the page, or open the file in another browser.');
-else if (!store.get(K.key)) showError('Add your OpenRouter API key to start.', null), $('#errors .err').insertBefore(btn('Open settings', () => { clearErrors(); openTab('settings'); $('#keyInput').focus(); }), $('#errors .err').lastChild);
+async function start() {
+  const shut = on => { for (const q of ['header', 'main']) $(q).inert = on; }, box = (...kids) => h('div', { id: 'opening', role: 'status' }, kids); shut(true);
+  const wait = box('Opening your stories...'), timer = setTimeout(() => document.body.append(wait), 400); let failed = false;
+  try { await vaultStart(); } catch (e) { console.warn('vault', e); vault.channel?.close(); vault.channel = null; failed = true; }
+  clearTimeout(timer); wait.remove();
+  if (failed && storageOk && localStorage.getItem(MOVED)) await new Promise(go => {      // never quietly go on with old copies, that would make two versions of a story
+    const e = box(h('p', {}, 'Your stories could not be opened. They are not lost, the browser just does not hand them out right now. Close other tabs with this page, or restart the browser, and try again.'),
+      h('div', { class: 'row' }, btn('Try again', () => location.reload(), 'primary'), btn(`Use the old copy from ${when(+localStorage.getItem(MOVED))}`, () => { e.remove(); go(); }))); document.body.append(e);
+  });
+  index = arr(readJSON(K.index, [])).filter(x => x && x.id); templates = readTemplates();
+  if (vault.on) {      // the stories themselves count, the list is only the order
+    const n = JSON.stringify(index); index = index.filter(x => store.get(K.story(x.id)));
+    for (const [k, x] of vault.map) if (k.startsWith(K.story('')) && !index.some(y => K.story(y.id) === k)) { const s = parsed(x.v, null); if (s) index.push({ id: k.slice(K.story('').length), title: str(s.title), updatedAt: s.updatedAt }); }
+    if (JSON.stringify(index) !== n) saveIndex();
+  }
+  const firstBeta = BETA && !index.length;
+  while (index.length && !loadStory(index[0].id)) index.shift();
+  if (!index.length) addStory(starterStory());
+  story = loadStory(index[0].id);
+  shut(false); ready = true; renderPanel(); renderAll(true);
+  if (vault.note) showError(vault.note);
+  if (firstBeta && (await liveData()).json('index').length) await showCopy();
+  if (store.get(K.key) && settings.fairFast) fetchModels().catch(() => {});   // prices for the provider limit
+  if (cloudOn()) cloudSync();
+  if (!storageOk) showError('This browser does not allow saving for this file. Export your story before you close the page, or open the file in another browser.');
+  else if (!store.get(K.key)) showError('Add your OpenRouter API key to start.', null), $('#errors .err').insertBefore(btn('Open settings', () => { clearErrors(); openTab('settings'); $('#keyInput').focus(); }), $('#errors .err').lastChild);
+  document.documentElement.dataset.ready = '1';
+}
+start();
 </script>
 </body>
 </html>
