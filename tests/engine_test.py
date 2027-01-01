@@ -9,7 +9,7 @@ BETA='beta' in sys.argv[1:];SRC=os.path.abspath('../beta/index.html' if BETA els
 if BETA:
     import tempfile,shutil;d=tempfile.mkdtemp(prefix='rpe-');shutil.copy(SRC,d+'/index.html');LIVE=SRC;SRC=d+'/index.html'
 F='file://'+SRC;MOCK=open('mock.js').read()+"\n;{const o=story.id;const s=normStory("+open('story.json').read()+");s.id=uid();addStory(s);removeStory(o);story=null;openStory(s.id);}"
-H="const C=k=>calls.filter(c=>c.k==k), out={}, ok=(n,v)=>{out[n]=v===true?true:['FAIL',v]};"
+H="const C=k=>calls.filter(c=>c.k==k), out={}, ok=(n,v,i)=>{out[n]=v===true?true:['FAIL',v,i===undefined?'':JSON.stringify(i)?.slice(0,900)]};"
 T={
 'scenarios':'''const B=x=>[...$('#dlg').querySelectorAll('button')].find(b=>b.textContent==x),S=x=>[...document.querySelectorAll('#setup button')].find(b=>b.textContent==x),fill=async(v,k)=>{await W(5);$('#dlg input').value=v;B(k).click();await W(5)};
  store.set(K.draft,JSON.stringify({...blankStory('DRAFT')}));await say('x');await idle();showStories();B('Scenarios').click();await W(5);ok('empty',$('#dlg').textContent.includes('No scenarios yet'));B('Save this story as a scenario').click();await fill('Zebra','Save');ok('saved',templates.length==1&&templates[0].setup.messages.length==0&&templates[0].setup.opening.length>20&&$('#dlg').textContent.includes('Zebra'));
@@ -163,7 +163,7 @@ if 'function runFresh' not in open(SRC,encoding='utf-8').read():T={k:v for k,v i
 if 'function longTest' not in open(SRC,encoding='utf-8').read():T={k:v for k,v in T.items() if not k.startswith('long test')}
 if 'function inventedName' not in open(SRC,encoding='utf-8').read():T={k:v for k,v in T.items() if not k.startswith(('unknown name','explain','asked','walking back','same person, one','through the door','riddles'))}
 if 'const readGains' not in open(SRC,encoding='utf-8').read():T={k:v for k,v in T.items() if not k.startswith(('opponents','expertise grows'))}
-if 'function plainVoice' not in open(SRC,encoding='utf-8').read():T={k:v for k,v in T.items() if not k.startswith(('clear speech','director follows','consequences of','waiting behind','own words'))}
+if 'function plainVoice' not in open(SRC,encoding='utf-8').read():T={k:v for k,v in T.items() if not k.startswith(('clear speech','director follows','consequences of','waiting behind','own words','slow director','say once','went away','one person twice','director knows'))}
 only=[x for x in sys.argv[1:] if x!='beta']
 if only:T={k:v for k,v in T.items() if any(x in k for x in only)}
 bad=0;tot=0
