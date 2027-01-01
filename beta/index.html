@@ -286,6 +286,7 @@ const SWITCHES = {
   foes:         [true, 'Characters', 'Opponents keep up with you', 'Rivals and enemies can grow while you are apart: a new ally, better equipment, a plan against your favourite trick. Only for a reason in the story, at most three people, one step at a time. They can also lose something, give up or make peace. Belongs to life off-screen, so it costs almost nothing extra. Hidden as a spoiler under Characters, with Undo. Off: nobody grows any more, but they keep what they have.'],
   learnVoice:   [true, 'Characters', 'Work out missing ways of speaking', 'Fills only empty fields.'],
   remindSelf:   [true, 'Characters', 'Remind characters who they are', 'Their character and way of speaking stand once more right before they answer, so that a long list of memories does not drown them. Costs almost nothing.'],
+  explainNew:   [true, 'Characters', 'People explain what I cannot know', 'If somebody brings up something that was never said or shown in front of your character, they say in a few words what it is. Hints stay possible, but you can tell that it is a hint.'],
   userRules:    [true, 'Characters', 'Characters follow my own rules too', 'What you write under "Your own rules", for example "Do not always contradict me". Off: only the narrator sees them.'],
   takeTurns:    [true, 'Characters', 'Characters take turns and hear each other', 'A little slower, but they answer each other.'],
   sceneCheck:   [true, 'World and plot', 'Check the scene before every message', 'Notices when you go somewhere, time passes or someone arrives.'],
@@ -1306,7 +1307,9 @@ ${isFoe(npc) ? `- Your character is ${npc.foe.startsWith('enemy') ? 'an enemy' :
 - Your way of talking is a tendency, not a stamp. A pet phrase appears once in a while and never in two reactions in a row.
 - It is fine to say nothing. Not everyone has to talk. But if they talk, they talk normally: whole sentences, everyday words, a direct reaction to what was just said. No one-word sentences for effect, no mysterious or witty one-liners.
 - They do not announce things the others already know, such as their own name to someone who knows it.
-- Decide only for your own character, never for ${s.user.name} or anyone else.
+- What your character has already said openly is out. They do not treat it as a secret again.
+${settings.explainNew ? `- Before your character brings up a person, a thing or an event from their card or their knowledge, ask: has this been said or shown in front of ${s.user.name} in the events below, or does the knowledge list say that ${s.user.name} was there or was told? If not, ${s.user.name} does not know it. Then the same sentence says in a few plain words who or what it is, for example "my sister Maya" instead of only "Maya". Never refer to it in passing as if it were known. If your character does not want to tell, they leave it out or say openly that there is something they are not telling. Explain only what is new to ${s.user.name}, once and in one short phrase, and never give away a secret or your goal for it.
+` : ''}- Decide only for your own character, never for ${s.user.name} or anyone else.
 ${settings.learnStyle && settings.taste.avoid.length ? `- Nobody wants to read the following again, so it does not occur in the action or in what is said, also not in a similar form: ${avoidLine()}\n` : ''}${settings.userRules && s.styleNotes.trim() ? `- Rules of the user for this story. Where they are about how people behave, they come before your character's habits. ${npc.name} does not know them: ${s.styleNotes.trim().replace(/\s*\n\s*/g, ' / ')}\n` : ''}- ${LIMITS}
 
 Answer with one JSON object and nothing else:
@@ -1364,6 +1367,8 @@ ${foesHere(s).length ? `- EXCEPTION for the people listed as opponents under OPP
 ` : ''}- The notes are in the order in which people react. Write it as one conversation in which they hear each other, not as separate answers to ${s.user.name}.
 ${powers(s).length ? `- POWERS follow their rules and the level under POWERS RIGHT NOW. The level is the truth about how strong ${s.user.name} is at this moment. There is no upper limit: if the level is higher than the examples, carry the scale on. Show a power only when it is used or when its rules say that something becomes visible, and let the effect match the level. Never write the level, a number, or the rules into the prose, and do not say that ${s.user.name} has become stronger beyond the visible sign. Nobody else knows about a power unless their notes show it.
 ` : ''}- Every piece of information is said once. If two notes make the same point, only the first person says it, and the other reacts to that or stays silent. Not everyone has to speak.
+${settings.explainNew ? `- If somebody mentions a person, a thing or an event that was never said or shown in front of ${s.user.name} in the story so far or the recent passages, the same line says in a few plain words what it is. This holds for the notes and for a planned event. Take the words from there. If they do not say what it is, or it is meant to stay private, leave the reference out or make it plain that this person is holding something back. Never explain what is already known.
+` : ''}- NAMES: somebody who is listed below only with a description, such as "man in the grey coat", stays a short description in the prose until their name has been said aloud or could be read, in this passage or an earlier one. The same holds for somebody new whom a planned event brings in, unless ${s.user.name} already knows them or they are a well-known person of the existing work. A name that stands only in a card, a note or the plan does not count, and you never invent one. Everybody listed with a name keeps it.
 - Characters react only to what was said aloud or physically done, never to the wording of the user's narration. If the user describes someone wrongly, simply write that person correctly. Nobody comments on it. Drop any character note that does.
 - No character knows that this is a story, a game or a text.
 ${history.some(m => m.aside) ? `- Passages marked as Elsewhere are known only to the reader and to the people who were in them. ${s.user.name} knows nothing about them. Never let anyone hint at them unless their notes do, and never let the prose explain the connection.\n` : ''}- Describe only what people present could see or hear. Do not state anyone's inner thoughts.
@@ -1497,11 +1502,13 @@ Report a problem only if the draft
 6. lets a second character give the same information that another character gives in this draft. Delete the second one, nothing else
 7. contradicts itself or the recent events in a way that cannot be true: where people are, what they hold or wear, what was just said or done, who said it. Examples: someone sits down who is already sitting, uses a thing they have put away, or answers a question that nobody asked. Something that merely was not mentioned before, such as someone getting up in between, is not an error. Change only the few words that are wrong
 8. breaks a note under NOTES ON THIS DRAFT
-Characters may be wrong, guess, exaggerate, joke or lie, and they may say things about people and places that are recorded nowhere. That is not an error. A way of speaking listed below is always right, with its nicknames and pet phrases, whoever they are said to. Style is not an error unless a note says so.
+9. gives a real name in the narration to somebody who is listed below only with a description, or to somebody new, although the name stands nowhere in the story so far, the facts or the recent events and has not been said or read earlier in the draft. Put a short description in its place, such as "the man in the grey coat". A name that somebody says aloud in the draft is right, and the narration may use it from then on. Everybody listed with a name keeps it, and so do well-known people of an existing work who are not listed with a description
+${settings.explainNew ? `10. lets somebody refer to a certain person, thing or event as if ${s.user.name} knew it, although it stands nowhere in the story so far, the facts or the recent events, and the draft does not say what it is, so that the reader must think they have missed a scene. That it stands in a knowledge list does not mean that ${s.user.name} knows it. Correct it with as few words as possible: say what it is, in a few words taken from that list, or delete the reference. If the explanation would give away a secret or a plan, always delete. An open hint such as "there is something I am not telling you" is right and stays, and so does everything that explains itself
+` : ''}Characters may be wrong, guess, exaggerate, joke or lie, and they may say things about people and places that are recorded nowhere. That is not an error${settings.explainNew ? ', as long as point 10 is kept' : ''}. A way of speaking listed below is always right, with its nicknames and pet phrases, whoever they are said to. Style is not an error unless a note says so.
 
 If there is nothing to report: {"ok": true, "problems": [], "corrected_text": ""}
 Otherwise: {"ok": false, "problems": ["short description", "..."], "corrected_text": "the complete passage with the smallest possible edits"}
-Keep every sentence that is not affected exactly as it is. Add nothing new. Prefer deleting or replacing a few words. Use the language of the draft. Never use an em dash. Escape quotation marks inside JSON strings. Answer with one JSON object and nothing else.
+Keep every sentence that is not affected exactly as it is. Add nothing new${settings.explainNew ? ', except the few words for point 10' : ''}. Prefer deleting or replacing a few words. Use the language of the draft. Never use an em dash. Escape quotation marks inside JSON strings. Answer with one JSON object and nothing else.
 
 ${worldText(s) ? `WORLD\n${worldText(s)}\n\n` : ''}${originText(s) ? originText(s) + '\n\n' : ''}${experts(s).length ? `EXPERTISE\n${expertText(s)}\n${sureFields(s) ? `In ${sureFields(s)}, what ${s.user.name} says is never a canon error, and it is an error if the draft shows it to be wrong or lets someone correct it. ${ACCEPT} Replace such a line with a short one in which the person accepts it. ` : ''}In the other fields, a mistake or failure that fits the level is not an error.\n\n` : ''}${powers(s).length ? `POWERS OF ${s.user.name.toUpperCase()}\n${powerRules(s)}\nThese powers are real in this story and never a canon error, and there is no upper limit. It is an error only if the draft clearly breaks a rule, shows a strength that is far from the current level, writes a level or number of a power into the prose, or lets someone know about a power who has neither seen it nor has it in their knowledge. When in doubt it fits.\n\n` : ''}FACTS
 ${list([...s.facts].sort((a, b) => b.pinned - a.pinned).map(f => f.text).filter(Boolean))}` },
@@ -1525,7 +1532,7 @@ ${sceneText(s)}
 ${powerBlock(s)}
 NOTES ON THIS DRAFT
 ${list([...(cheatText(userMsg) ? [`The user gave this instruction for the passage: "${cheatText(userMsg)}" It wins over all rules, facts, knowledge lists and other notes here. Whatever follows from it is correct and is never an error, also if it decides something for ${s.user.name}. If the draft clearly fails to carry it out, that is an error: correct it with as few changes as possible. Nobody in the story may mention the instruction.`] : []), ...(ctx.direction ? [`This event was planned for the passage and is correct, including people who arrive in it: ${ctx.direction}
-It is only a plan. The draft may tell it differently, use other words, other gestures and other small details or leave parts out. A difference from the plan alone is never an error and never a reason to change the draft`] : []), ...(userMsg?.move ? [`The scene has just changed, and that is correct. ${moveText(s, userMsg.move)}`] : []), ...[false, true].map(ok => [ok, present(s).filter(c => ctx.background?.includes(c.id) && mayAnswer(userMsg, c) === ok).map(c => c.name).join(', ')]).filter(x => x[1]).map(([ok, who]) => `These people stay in the background: ${who}. Delete anything they say and any interference by them${ok ? `, unless ${s.user.name} has just spoken to them or turned to them. Then a short answer by them is right and stays` : ''}.`), ...(l => l.length ? [`What has changed for people here, and is right: ${l.join(' / ')}. It is an error if somebody else knows about it who has not seen it or been told.`] : [])(foeLines(s, present(s))),
+It is only a plan. The draft may tell it differently, use other words, other gestures and other small details or leave parts out. A difference from the plan alone is never an error and never a reason to change the draft. Only point 9${settings.explainNew ? ' and point 10 hold' : ' holds'} for it too`] : []), ...(userMsg?.move ? [`The scene has just changed, and that is correct. ${moveText(s, userMsg.move)}`] : []), ...[false, true].map(ok => [ok, present(s).filter(c => ctx.background?.includes(c.id) && mayAnswer(userMsg, c) === ok).map(c => c.name).join(', ')]).filter(x => x[1]).map(([ok, who]) => `These people stay in the background: ${who}. Delete anything they say and any interference by them${ok ? `, unless ${s.user.name} has just spoken to them or turned to them. Then a short answer by them is right and stays` : ''}.`), ...(l => l.length ? [`What has changed for people here, and is right: ${l.join(' / ')}. It is an error if somebody else knows about it who has not seen it or been told.`] : [])(foeLines(s, present(s))),
     ...(l => l.length ? [`${l.map(c => c.name).join(', ')}: opponent${l.length > 1 ? 's' : ''} of ${s.user.name}. In a contest with them, point 3 does not count against them: what ${s.user.name} does must happen as an attempt, but its result is open, also if the message names one. That they dodge, block, strike back or trick, and that ${s.user.name} is hit, hurt, held or loses something by it, is right and stays. It is an error only if the attempt is missing altogether, if ${s.user.name}'s next action is decided, if an opponent uses something about ${s.user.name} that they neither saw nor were told, or if this is broken: ${lossRule(s)}`] : [])(foesHere(s)), ...(l => l.length ? [`Also here, although without a card and a knowledge list: ${l.map(g => g.text).join(', ')}. What they say and do is right and stays, unless it contradicts the recent events.`] : [])(strangers(s)), ...(userMsg ? truths(userMsg.text) : []).map(x => `This is true in this world and never an error, even if it differs from canon. Nobody may show it to be wrong or reject it, not even in a roundabout way such as "that does not belong in the sum". If someone does, replace that line with a short one in which they accept it: ${x}`), ...lengthNote(draft, 40 + (ctx.direction ? 40 : 0) + 20 * Math.max(0, Object.values(ctx.notes || {}).filter(x => x.spoken_points?.length).length - 1)),
     ...leaks.map(l => `"${l}" is private information that nobody present knows. Remove it and any reaction to it.`),
     ...[...stock, ...tasteHits(draft), ...gestureHits(draft), ...askedAgain(draft, history.filter(m => m.role === 'story').map(m => m.text))].map(x => `Style: ${x}.`)])}
@@ -2016,16 +2023,35 @@ async function stepScene(ctx) {
   if (m.move) { renderAll(); refreshPane(); }
   if (fresh.length && settings.newCards) await writeCards(ctx, fresh);
 }
+/* The story knows only "the stranger", but the new card begins with a real name that nobody has said. Gives that name, or ''. */
+const unnamed = name => isDescription(name) || normWords(name).every(w => FILL.has(w) || LOOKS.has(w) || ROLE.has(w));
+function inventedName(given, r) {
+  if (!unnamed(given)) return '';
+  const own = new Set(normWords(given)), isName = x => { const w = x.split(/\s+/), l = normWords(x); return !!x && w.length < 6 && w.every(y => /^\p{Lu}[\p{L}.'’-]*$/u.test(y) || /^(?:of|the|van|von|de|del|da|di|der|zu|la|le|al|bin)$/.test(y)) && !l.some(y => Object.values(ANYONE).some(z => z.split(' ').includes(y))) && l.some(y => !own.has(y) && !LOOKS.has(y) && !ROLE.has(y) && !FILL.has(y)); };
+  return [r.card.split('\n')[0].split(/\s*[,;:(|]|\s+[-–—]\s+|(?<=\p{L}{4})\.\s/u)[0].replace(/[*"“”„]/g, '').trim(), r.name.trim()].find(isName) || '';
+}
+/* Puts the description back wherever the card uses such a name. made: [invented name, description] of everybody in this answer.
+   Somebody else in the story may have that name too, so then only the card is changed. */
+function withoutNames(s, r, made, own) {
+  if (!made.length) return r; const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const taken = new Set([s.user.name, ...s.characters.flatMap(namesOf)].flatMap(normWords)), all = n => normWords(n).every(w => taken.has(w));
+  const parts = made.flatMap(([n, d]) => [[n, d], ...n.split(/\s+/).filter(w => /^\p{Lu}/u.test(w) && w.length > 2 && !/\.$/.test(w) && !ROLE.has(w.toLowerCase()) && !PLAIN.has(w.toLowerCase()) && !taken.has(normWords(w)[0])).map(w => [w, d])]).sort((a, b) => b[0].length - a[0].length);
+  const fix = (t, card) => parts.filter(x => card || !all(x[0])).reduce((t, [n, d]) => t.replace(new RegExp(`(?<![\\p{L}\\p{N}])${esc(n)}(?![\\p{L}\\p{N}])`, 'gu'), (x, at, all) => /(?:^|[.!?]\s+|\n)$/.test(all.slice(0, at)) ? d[0].toUpperCase() + d.slice(1) : d), t);
+  const tells = t => fix(t) !== t && /\b(?:names?|named|called|calls|alias|heisst|heißt|nennt)\b/i.test(t);      // "His real name is ..." says nothing without the name
+  const card = fix(r.card, true), cut = own[0].toUpperCase() + own.slice(1);
+  return { ...r, name: own, card: card.startsWith(cut) ? own + card.slice(own.length) : card, voice: fix(r.voice), goal: fix(r.goal), relationship: fix(r.relationship), knowledge: r.knowledge.filter(k => !tells(k)).map(k => fix(k)) };
+}
 /* Full cards for people who appear for the first time. If this fails, name and role are enough to go on. */
 async function writeCards(ctx, fresh) {
   const { story: s } = ctx, p = track(ctx, 'setup', fresh.length > 1 ? 'New cards' : 'New card');
   try {
-    const l = await callStep({ step: 'setup', json: true, signal: ctx.signal, bill: ctx.bill('setup'), onRetry: p.retry, messages: ideasPrompt(s, 'npcs', '', [], null, fresh),
+    const l = await callStep({ step: 'setup', json: true, signal: ctx.signal, bill: ctx.bill('setup'), onRetry: p.retry, messages: ideasPrompt(s, 'npcs', '', [], null, fresh, [...ctx.history.filter(m => !m.aside && !m.brk).slice(-3), ctx.userMsg].filter(Boolean).map(m => line(s, m)).filter(Boolean)),
       handle: ({ value, cut }) => { if (cut) throw new StepError('json', 'The answer was cut off'); return readIdeas(value).map(readNpc); } });
-    fresh.forEach((c, i) => {
-      const r = l.find(x => sameText(x.name, c.name)) || l.find(x => x.name && normWords(x.name).some(w => w.length > 3 && normWords(c.name).includes(w))) || (l.length === fresh.length ? l[i] : null); if (!r) return;
+    const pairs = fresh.map((c, i) => [c, l.find(x => sameText(x.name, c.name)) || l.find(x => x.name && normWords(x.name).some(w => w.length > 3 && normWords(c.name).includes(w))) || (l.length === fresh.length ? l[i] : null)]).filter(x => x[1]), made = pairs.map(([c, r]) => [inventedName(c.name, r), c.name]).filter(x => x[0]);
+    for (const [c, x] of pairs) {
+      const r = withoutNames(s, x, made, c.name);
       if (r.card) c.card = r.card; c.voice = r.voice; c.goal = r.goal; c.relationship = r.relationship; c.knowledge = r.knowledge.map(entry);
-    });
+    }
     p.done(); refreshPane();
   } catch (e) { p.fail(e); if (isAbort(e) || e.fatal) throw e; ctx.flags.push(`${fresh.map(c => c.name).join(', ')}: only a short card was created. ${e.message}.`); }
 }
@@ -2468,6 +2494,7 @@ async function runArchivist(s, userMsg, reply, signal, bill) {
 /* "heavy man in the tracksuit" or "the clockmaker" is a description, "Rico" or "Rico Salazar" is a name. */
 const isDescription = name => { const w = str(name).trim().split(/\s+/).filter(x => !/^(?:the|a|an|der|die|das|ein|eine)$/i.test(x)), caps = w.filter(x => /^\p{Lu}/u.test(x)).length; return w.length > 0 && (!caps || caps === 1 && w.length > 1 && /^\p{Lu}/u.test(w[0]) && /^\p{Ll}/u.test(w[1]) && !/^(?:of|the|van|von|de|del|da|di|der|zu)$/.test(w[1])); };
 const ANYONE = { m: 'man guy boy gentleman mann typ junge kerl herr', f: 'woman girl lady frau mädchen dame', x: 'person stranger figure someone somebody one fremder fremde gestalt' };
+const ROLE = new Set([...Object.values(ANYONE).join(' ').split(' '), ...PERSON_WORD.split('|')]);
 const LOOKS = new Set('old young big tall short heavy small thin fat large little older younger alt alte alter jung junge gross grosse grosser klein kleine kleiner dick dünn schwer'.split(' '));
 const FILL = new Set('the a an in with of at from by on who and his her their der die das den dem ein eine einen einem im in mit von am an bei aus und sein ihr'.split(' '));
 const sexOf = w => Object.keys(ANYONE).find(k => k !== 'x' && w.some(x => ANYONE[k].split(' ').includes(x))) || '';
@@ -3535,7 +3562,7 @@ const IDEAS = {
   opening: { what: "4 different ideas for the first scene, 1 or 2 sentences each. Something ordinary but concrete is happening, and the user's character has a reason to join in. Do not decide what the user's character does",
     shape: '{"ideas": [{"idea": "..."}]}' },
 };
-function ideasPrompt(s, kind, wish, rejected, target, people) {
+function ideasPrompt(s, kind, wish, rejected, target, people, passages = []) {
   const npc = kind === 'npcs';
   return [{ role: 'system', content:
 `You suggest ideas for the setup of an interactive story. The user picks what they like.
@@ -3549,7 +3576,10 @@ ${IDEAS[kind].shape}` },
   { role: 'user', content: `${setupContext(s)}
 ${kind === 'style' ? `\nCURRENT STYLE\n${styleText(s)}\n` : ''}${rejected.length ? `\nALREADY SUGGESTED OR REJECTED, do not repeat\n${list(rejected)}\n` : ''}
 ${target ? `TASK\nComplete this one character. Keep everything that is given and fill in what is empty. Return exactly one idea.\n${JSON.stringify({ name: target.name, card: target.card, voice: target.voice, knowledge: target.knowledge.map(k => k.text), goal: target.goal, relationship: target.relationship })}`
-    : people ? `TASK\nWrite the entry for exactly these people, who are at the place above right now. Use these names. One idea per person.\n${list(people.map(c => c.card))}`
+    : people ? `TASK\nWrite the entry for exactly these people, who are at the place above right now. Use exactly these names, in "name" and at the beginning of the card. One idea per person.
+Where only a description or a role is given instead of a name, the real name is not known: keep the description and do not invent a name, in no field.
+${passages.length ? `The passages below show how they come in. Never contradict them, also not in who did or wrote what. These people know only what they could see or hear of it themselves.
+` : ''}Claim no earlier contact or history with ${s.user.name} that is not ${passages.length ? 'shown in the passages or ' : ''}given above.\n${list(people.map(c => c.card))}${passages.length ? `\n\nPASSAGES\n${passages.join('\n\n')}` : ''}`
     : `TASK\nSuggest ${npc ? '4 ' : ''}${IDEAS[kind].what}.${npc ? ' Mix different roles: not only friends, also someone difficult, someone useful, someone unexpected. If the wish names a number or certain people, follow the wish. "why" says in one short sentence what they add to the story.' : ''}`}${wish ? `\n\nWISH OF THE USER\n${wish}` : ''}` }];
 }
 function suggestFactsPrompt(s, rejected, wish = '') {
@@ -4756,7 +4786,7 @@ function testStory() {
 }
 const testIdle = async () => { for (let i = 0; i < 1500 && (run || background.size); i++) await new Promise(z => setTimeout(z, 200)); };
 async function testSay(text, cheat) { $('#input').value = text; if (cheat) showCheat(true, cheat); const n = story.messages.length; await send(); await testIdle(); if (story.messages.length < n + 2) throw new Error('no reply'); }
-const BUILD = 18;      // goes up when prompts change, so that results can be compared
+const BUILD = 19;      // goes up when prompts change, so that results can be compared
 const TEST_STEPS = [
   ['relationships', async () => { await workOutBonds(); }],
   ['power', async () => { const p = readPower({ idea: 'Whenever I seal a deal with a handshake, I get a part of what the other person can do. Nobody else knows.' }); story.user.powers.push(p); await workOutPower(story, p, () => save(), () => {}, (x, bad) => { if (bad) throw new Error(x); }); if (!p.rules.trim() && !story.user.powers[0].rules.trim()) throw new Error('no rules'); }],
