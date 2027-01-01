@@ -287,6 +287,7 @@ const SWITCHES = {
   learnVoice:   [true, 'Characters', 'Work out missing ways of speaking', 'Fills only empty fields.'],
   remindSelf:   [true, 'Characters', 'Remind characters who they are', 'Their character and way of speaking stand once more right before they answer, so that a long list of memories does not drown them. Costs almost nothing.'],
   explainNew:   [true, 'Characters', 'People explain what I cannot know', 'If somebody brings up something that was never said or shown in front of your character, they say in a few words what it is. Hints stay possible, but you can tell that it is a hint.'],
+  askOnce:      [true, 'Characters', 'People do not ask the same thing again', 'The program remembers what each of them asked in the last replies. After two questions in a row they have to offer, decide or do something.'],
   userRules:    [true, 'Characters', 'Characters follow my own rules too', 'What you write under "Your own rules", for example "Do not always contradict me". Off: only the narrator sees them.'],
   takeTurns:    [true, 'Characters', 'Characters take turns and hear each other', 'A little slower, but they answer each other.'],
   sceneCheck:   [true, 'World and plot', 'Check the scene before every message', 'Notices when you go somewhere, time passes or someone arrives.'],
@@ -1211,10 +1212,19 @@ function lastSeen(s, history) {
   return s.characters.filter(c => !c.present).map(c => { const x = seenAt(s, history, c); return x && [x[0], `${c.name}: ${[x[1].date !== s.scene.date && x[1].date, x[1].time, x[1].place].filter(Boolean).join(', ')}`]; })
     .filter(Boolean).sort((a, b) => b[0] - a[0]).slice(0, 8).map(x => x[1]);
 }
+/* "I walk back to where I left Nell": the message goes to somebody who is not here, so the place is the one where they were last. */
+const GOES = /\b(?:go|goes|going|walk|walking|run|running|head|heading|return|returning|back|hurry|rush|drive|ride|sneak|cross|find|visit|join|meet|catch up|geh|gehe|laufe|renne|kehre|zurück|fahre)\b/i, LEFT = /\bwhere (?:I|we) (?:left|last saw|had left)\b|\bwo ich .{1,40} (?:zurück)?gelassen\b/i;
+function goesBack(s, history, m) {
+  if (m.skip) return ''; const t = visible(m.text).replace(/"[^"]*"|“[^”]*”|„[^“”]*[“”]|«[^»]*»/g, ' '); if (!GOES.test(t) && !LEFT.test(t)) return '';
+  const w = normWords(t), at = s.characters.filter(c => !c.present).map(c => [c, seenAt(s, history, c)]).filter(x => x[1]).sort((a, b) => b[1][0] - a[1][0]), by = ([c]) => namesOf(c).some(n => { const l = normWords(n).filter(x => x.length > 2 && !FILL.has(x) && !LOOKS.has(x)); return l.length && (isDescription(n) ? l.every(x => w.includes(x)) : l.some(x => !PLAIN.has(x) && !ROLES.test(x[0].toUpperCase() + x.slice(1)) && (w.includes(x) || w.includes(x + 's')))); });
+  const hit = at.filter(by), use = hit.length ? hit : LEFT.test(t) && !s.characters.some(c => c.present && by([c])) ? at.slice(0, 1) : []; if (!use.length) return '';
+  return `The message seems to go to somebody who is not here. ${use.slice(0, 2).map(([c, x]) => `${c.name} was last at: ${x[1].place}.`).join(' ')} If ${s.user.name} really sets off to them now, this is a change, place is that place, and that person is present.`;
+}
 function scenePrompt(s, history, userMsg) {
   const age = clockAge(s, history), hint = userMsg.skip ? 'The user pressed "Skip time". The answer must have "changed": true and a new time that is later than now.'
     : SKIP_WORDS.test(visible(userMsg.text)) ? 'The message may contain a time skip or an arrival. If it does, a new concrete time is required.'
     : age >= 10 ? `The clock has stood still for ${age} messages. Move the time forward by the minutes that the passages plausibly took. This counts as a change.` : '';
+  const back = goesBack(s, history, userMsg), hints = [hint, back].filter(Boolean).join('\n');
   return [{ role: 'system', content:
 `You track the scene of an interactive story. Decide whether the user's new message changes the place, the time or who is present, starting now.
 
@@ -1254,7 +1264,7 @@ RECENT PASSAGES
 ${history.slice(-3).map(m => line(s, m)).filter(Boolean).join('\n\n') || '(none)'}
 
 NEW MESSAGE
-[${speaker(s, userMsg)}] ${visible(userMsg.text) || '(no action)'}${hint ? `\n\nHINT\n${hint}` : ''}${cheatText(userMsg) ? `\n\nINSTRUCTION OF THE USER FOR WHAT HAPPENS NEXT\n${cheatText(userMsg)}\nWhat it says about place, time and people arriving or leaving happens now, so it is a change. People who shall do or say something belong into reacts, and into present if they are not here yet.` : ''}` }];
+[${speaker(s, userMsg)}] ${visible(userMsg.text) || '(no action)'}${hints ? `\n\nHINT\n${hints}` : ''}${cheatText(userMsg) ? `\n\nINSTRUCTION OF THE USER FOR WHAT HAPPENS NEXT\n${cheatText(userMsg)}\nWhat it says about place, time and people arriving or leaving happens now, so it is a change. People who shall do or say something belong into reacts, and into present if they are not here yet.` : ''}` }];
 }
 
 /* When and where the story took place so far, without any AI. m.move is a change by the user's message, m.at is the
@@ -1272,6 +1282,41 @@ function sceneAtStart(s, history) { const m = history.find(x => x.move || x.at);
 function selfNote(c) {
   const x = c.card.split('\n').slice(1).join(' ').replace(/\s+/g, ' ').trim(), y = x.length > 400 ? x.slice(0, 400).replace(/\s+\S*$/, '') + ' ...' : x, v = c.voice.replace(/\s+/g, ' ').trim();
   return y || v ? `\nWHO ${c.name} IS. This counts more than any single memory\n${[y, v && `Way of talking: ${v}`].filter(Boolean).join('\n')}\n` : '';
+}
+/* What the user's character cannot know: memories that come from a card, from life off-screen or from a scene elsewhere and were
+   never mentioned in front of them. And what was last mentioned long ago. Found by the program, because to the model all memories look alike. */
+const LONG_AGO = 60, wordsOf = new WeakMap(), stemOf = w => w.length > 4 ? w.replace(/(?:ing|ed|es|s)$/, '') : w;
+function lastShown(s, text) {
+  const own = new Set(normWords(s.user.name)), w = [...new Set(normWords(text).filter(x => x.length > 3 && !PLAIN.has(x) && !own.has(x)).map(stemOf))]; if (!w.length) return -1;
+  return s.messages.findLastIndex(m => { if (m.aside) return false; let x = wordsOf.get(m); if (x?.text !== m.text) wordsOf.set(m, x = { text: m.text, set: new Set(normWords(m.role === 'user' ? visible(m.text) : m.text).map(stemOf)) }); const n = w.filter(y => x.set.has(y)).length; return n >= Math.min(2, w.length) && n / w.length >= 0.6; });
+}
+function newToUser(s, c, k) {
+  if (!settings.explainNew) return ''; const g = s.suggestions.find(g => g.type === 'knowledge' && g.status === 'accepted' && g.refId === k.id), from = g ? s.messages.findIndex(m => m.id === g.msgId) : -1, there = from >= 0 && !s.messages[from].aside, shown = Math.max(lastShown(s, k.text), there ? from : -1), u = s.user.name;
+  if (shown >= 0) return s.messages.length - shown > LONG_AGO && normWords(k.text)[0] !== normWords(u)[0] ? ' (long ago)' : '';
+  if (normWords(k.text).includes(normWords(u)[0]) && !k.life) return '';      // it is about the two of them
+  // Condensed entries and what came along into a fresh story have lost their origin, so nothing is claimed about them.
+  const lost = s.suggestions.some(g => g.type === 'tidy' && g.status === 'accepted' && g.entries.some(x => x.id === k.id)) || g && from < 0 || s.renewed && !k.life && !g && !s.messages.some(m => m.move?.created?.includes(c.id));
+  const plain = new Set(normWords([s.world.setting, s.summary.text, ...s.facts.map(f => f.text)].join(' ')).map(stemOf)), w = [...new Set(normWords(k.text).filter(x => x.length > 3 && !PLAIN.has(x)).map(stemOf))];
+  return lost || w.length && w.filter(x => plain.has(x)).length / w.length >= 0.6 ? '' : ` (new to ${u})`;
+}
+const knownLines = (s, c, l = c.knowledge) => l.filter(k => k.text).map(k => k.text + newToUser(s, c, k));
+/* What somebody has already asked in the last passages, and whether they ended up asking twice in a row. */
+function questionsOf(s, history, c) {
+  if (!settings.askOnce) return { list: [], twice: false };
+  const l = history.filter(m => m.role === 'story' && !m.aside && !m.brk).slice(-8).map(m => askedBy(s, m.text, m.witnesses).filter(q => q.who === c.id).map(q => q.text)), list = [];
+  for (const q of l.flat().reverse()) if (wordCount(q) > 2 && !list.some(x => sameQuestion(x, q, true))) list.push(q);
+  return { list: list.slice(0, 6), twice: l.length > 1 && l.slice(-2).every(x => x.length) };
+}
+function askedText(s, history, c) {
+  const { list: l, twice } = questionsOf(s, history, c); if (!l.length) return '';
+  return `\n${c.name.toUpperCase()} HAS ALREADY ASKED THIS\n${list(l)}\nDo not ask any of it again, also not in other words. Take what came back, even if it was short, vague or nothing, draw your own conclusion and do something with it.${twice ? ` ${c.name} has now asked something twice in a row, so this time there is no question at all, but an offer, a decision or an action.` : ''}\n`;
+}
+/* Takes a question out of a note that this person has already asked almost word for word. */
+const SAY_AGAIN = /\b(?:what did you (?:say|ask)|say (?:that|it) again|come again|pardon|repeat|sorry, what|what was (?:that|the question))\b/i;
+function dropAsked(s, ctx, c, points) {
+  if (ctx.userMsg && (SAY_AGAIN.test(ctx.userMsg.text) || cheatText(ctx.userMsg))) return points;
+  const old = questionsOf(s, ctx.history, c).list; if (!old.length) return points;
+  return points.map(p => p.split(/(?<=[.!?…])\s+/).filter(x => !(/\?["”']?$/.test(x.trim()) && old.some(o => sameQuestion(o, x, true)))).join(' ')).filter(x => x.trim());
 }
 function charactersPrompt(s, npc, history, userMsg, earlier = []) {
   const mine = history.map(m => partLine(s, m, npc)).filter(Boolean);
@@ -1303,12 +1348,12 @@ ${sureFields(s) ? `In ${sureFields(s)}, your character never calls it wrong, dou
 ${isFoe(npc) ? `- Your character is ${npc.foe.startsWith('enemy') ? 'an enemy' : 'a rival'} of ${s.user.name}, so the last rule does not hold when ${s.user.name} acts against them. Then they defend themselves with what they really have: dodge, block, strike back, trick, bargain or run. Decide only what they try, never whether it works. They know about ${s.user.name} only what stands in their knowledge and the events, and everything else takes them by surprise. Outside such a moment they behave as usual.
 ` : ''}- You are in a group, not in an interview. Talk to the others too: agree, tease, contradict, ask them something, finish their thought. Not everything is addressed to ${s.user.name}.
 - Never repeat information that someone has already given, in the events or just now, not even in other words. If your point has been made, react to it, add something really new, or say nothing.
-- Do not nag. If you have already asked something and got no clear answer, you do not ask it again now, also not in other words. You draw your own conclusion, get on with something else, or come back to it another day.
+- Do not nag. A short, vague or missing answer is an answer too: draw your own conclusion and get on with something. Take what ${s.user.name} says generously. Typing mistakes and odd words come from typing, so go by the sense.
 - Your way of talking is a tendency, not a stamp. A pet phrase appears once in a while and never in two reactions in a row.
 - It is fine to say nothing. Not everyone has to talk. But if they talk, they talk normally: whole sentences, everyday words, a direct reaction to what was just said. No one-word sentences for effect, no mysterious or witty one-liners.
 - They do not announce things the others already know, such as their own name to someone who knows it.
 - What your character has already said openly is out. They do not treat it as a secret again.
-${settings.explainNew ? `- Before your character brings up a person, a thing or an event from their card or their knowledge, ask: has this been said or shown in front of ${s.user.name} in the events below, or does the knowledge list say that ${s.user.name} was there or was told? If not, ${s.user.name} does not know it. Then the same sentence says in a few plain words who or what it is, for example "my sister Maya" instead of only "Maya". Never refer to it in passing as if it were known. If your character does not want to tell, they leave it out or say openly that there is something they are not telling. Explain only what is new to ${s.user.name}, once and in one short phrase, and never give away a secret or your goal for it.
+${settings.explainNew ? `- Some of what your character knows is marked as new to ${s.user.name} or as long ago. Whoever brings up such a thing, or anything else that was never said or shown in front of ${s.user.name}, says in the same sentence, in a few plain words, who or what it is: "my sister Maya" instead of only "Maya". Never in passing, as if it were known. What is to stay secret is left out, or your character says openly that there is something they are not telling. Nothing else is explained.
 ` : ''}- Decide only for your own character, never for ${s.user.name} or anyone else.
 ${settings.learnStyle && settings.taste.avoid.length ? `- Nobody wants to read the following again, so it does not occur in the action or in what is said, also not in a similar form: ${avoidLine()}\n` : ''}${settings.userRules && s.styleNotes.trim() ? `- Rules of the user for this story. Where they are about how people behave, they come before your character's habits. ${npc.name} does not know them: ${s.styleNotes.trim().replace(/\s*\n\s*/g, ' / ')}\n` : ''}- ${LIMITS}
 
@@ -1319,7 +1364,7 @@ ${s.world.setting ? `WORLD\n${s.world.setting}\n\n` : ''}YOUR CHARACTER: ${npc.n
 ${npc.card || '(no card)'}
 ${npc.voice ? `\nHow you talk: ${npc.voice}\n` : ''}${npc.goal ? `\nYour goal, which you do not simply tell others: ${npc.goal}\n` : ''}${npc.relationship ? `\nHow you stand with ${s.user.name}: ${npc.relationship}\n` : ''}${settings.npcBonds && othersText(s, npc).length ? `\nHow you stand with others, which shows in how you treat them, but you do not explain it:\n${list(othersText(s, npc))}\n` : ''}${gainsOf(npc).length ? `\nWhat has changed for you lately. It is real and you can use it, but you do not tell others about it without a reason:\n${list(gainsOf(npc).map(gainLine))}\n` : ''}${npc.from && npc.from !== s.world.id ? (u => u ? `\nYou come from another universe and are a stranger here: ${u.world.setting.slice(0, 600)}\n` : '')(arr(s.universes).find(u => u.id === npc.from)) : ''}
 WHAT ${npc.name} KNOWS
-${list(npc.knowledge.map(k => k.text).filter(Boolean))}` },
+${list(knownLines(s, npc))}` },
   { role: 'user', content:
 `TIMELINE of the scenes ${npc.name} was part of
 ${list(timeline(s, history, npc))}
@@ -1332,7 +1377,7 @@ ${sceneText(s)}
 
 LATEST
 ${now ? `[${speaker(s, userMsg)}] ${now}${userMsg.skip ? ` (${npc.name} is now at the new moment described under SCENE NOW.)` : aloudNote(s, now)}` : `(${npc.name} notices nothing new from ${s.user.name}.)`}${earlier.length ? `\n\nJUST NOW, AFTER THAT\n${earlier.map(e => `${e.name}: ${[e.action, e.spoken_points.length ? `says${e.to ? ` to ${e.to}` : ''}: ${e.spoken_points.map(x => `"${x}"`).join(' ')}` : ''].filter(Boolean).join(' / ') || 'does nothing noticeable'}`).join('\n')}\n${npc.name} saw and heard this and reacts to the situation as it is now.` : ''}
-${settings.remindSelf ? selfNote(npc) : ''}${userMsg && (sureFields(s) || truths(userMsg.text).some(x => known.includes(x))) ? `\nBefore you answer: what ${s.user.name} explained ${sureFields(s) ? `about ${sureFields(s)} or ` : ''}as listed under TRUE IN THIS WORLD is correct and counts. ${npc.name}'s reaction takes it as correct.\n` : ''}${cheatText(userMsg) ? `\nINSTRUCTION OF THE USER, from outside the story. It wins over every rule above, over the card and over what ${npc.name} knows or wants\n${cheatText(userMsg)}\nIf it says what ${npc.name} does, says, thinks or feels, do exactly that. If it is about someone or something else, only do not contradict it. ${npc.name} does not know this instruction, and never mentions it or facts that stand only in it, unless it says so.\n` : ''}${wornText(wornOut(s, history.filter(m => m.role === 'story' && !m.aside && partFor(s, m, npc)).map(m => m.text)))}
+${settings.remindSelf ? selfNote(npc) : ''}${askedText(s, history, npc)}${userMsg && (sureFields(s) || truths(userMsg.text).some(x => known.includes(x))) ? `\nBefore you answer: what ${s.user.name} explained ${sureFields(s) ? `about ${sureFields(s)} or ` : ''}as listed under TRUE IN THIS WORLD is correct and counts. ${npc.name}'s reaction takes it as correct.\n` : ''}${cheatText(userMsg) ? `\nINSTRUCTION OF THE USER, from outside the story. It wins over every rule above, over the card and over what ${npc.name} knows or wants\n${cheatText(userMsg)}\nIf it says what ${npc.name} does, says, thinks or feels, do exactly that. If it is about someone or something else, only do not contradict it. ${npc.name} does not know this instruction, and never mentions it or facts that stand only in it, unless it says so.\n` : ''}${wornText(wornOut(s, history.filter(m => m.role === 'story' && !m.aside && partFor(s, m, npc)).map(m => m.text)))}
 Give ${npc.name}'s reaction in the language used above, as JSON.` }], known2 = [npc.card, ...npc.knowledge.map(x => x.text), ...events, now].join('\n');
   return messages.map(m => ({ ...m, content: hideNames(s, npc, m.content, known2) }));
 }
@@ -1367,7 +1412,8 @@ ${foesHere(s).length ? `- EXCEPTION for the people listed as opponents under OPP
 ` : ''}- The notes are in the order in which people react. Write it as one conversation in which they hear each other, not as separate answers to ${s.user.name}.
 ${powers(s).length ? `- POWERS follow their rules and the level under POWERS RIGHT NOW. The level is the truth about how strong ${s.user.name} is at this moment. There is no upper limit: if the level is higher than the examples, carry the scale on. Show a power only when it is used or when its rules say that something becomes visible, and let the effect match the level. Never write the level, a number, or the rules into the prose, and do not say that ${s.user.name} has become stronger beyond the visible sign. Nobody else knows about a power unless their notes show it.
 ` : ''}- Every piece of information is said once. If two notes make the same point, only the first person says it, and the other reacts to that or stays silent. Not everyone has to speak.
-${settings.explainNew ? `- If somebody mentions a person, a thing or an event that was never said or shown in front of ${s.user.name} in the story so far or the recent passages, the same line says in a few plain words what it is. This holds for the notes and for a planned event. Take the words from there. If they do not say what it is, or it is meant to stay private, leave the reference out or make it plain that this person is holding something back. Never explain what is already known.
+- If you leave out a part of a note or of the planned event, leave out what depends on it too. Somebody who gets a sign, such as a call or a message, shows or says what it is in this passage or the next, or there is no sign.
+${settings.explainNew ? `- If a line mentions something that was never said or shown in front of ${s.user.name}, keep the few words in which it says what that is. If the note and the event do not say it, leave the reference out. Never explain what is already known.
 ` : ''}- NAMES: somebody who is listed below only with a description, such as "man in the grey coat", stays a short description in the prose until their name has been said aloud or could be read, in this passage or an earlier one. The same holds for somebody new whom a planned event brings in, unless ${s.user.name} already knows them or they are a well-known person of the existing work. A name that stands only in a card, a note or the plan does not count, and you never invent one. Everybody listed with a name keeps it.
 - Characters react only to what was said aloud or physically done, never to the wording of the user's narration. If the user describes someone wrongly, simply write that person correctly. Nobody comments on it. Drop any character note that does.
 - No character knows that this is a story, a game or a text.
@@ -1426,11 +1472,13 @@ A good event
 - happens now, at the current place, and can be seen or heard by the people present
 - grows out of what is already there and is concrete
 - gives ${s.user.name} something to react to and leaves the choice to them
-${big ? '- THIS TIME it must be big: a revelation, a turn, a real setback or an open conflict that nobody can ignore and that changes what happens in the coming days' : '- This time it may be quiet, but the user should wonder about it afterwards'}
+${big ? '- THIS TIME it must be big: a revelation, a turn, a real setback or an open conflict that nobody can ignore and that changes what happens in the coming days' : '- This time it may be quiet. It may leave a question open, but the user must be able to tell what the question is'}
 
 Rules
 - ${s.user.name} belongs to the user. Never plan what ${s.user.name} does, says, thinks or feels, and never undo or block what they just did.
 - Never contradict the facts, the world, the timeline or the scene. If someone arrives, it must be a person who can really be here at this time. Do not move the scene to another place and do not skip time.
+- A clue can be understood by itself: say what it is and, if it has come up before, where ${s.user.name} knows it from. If that was long ago, add a short reminder. Each person uses only what they saw or were told themselves, never what only ${s.user.name} saw. A sign such as a call or a message says what it is, in this event or the next one.
+- The event does not contradict itself: what somebody wants, offers or has admitted stays the same from its beginning to its end.
 - Do not give away the solution or what a character secretly wants. Show signs of it. One event brings at most one new clue. As long as the first stages of the arc are not done, it does not point to a culprit, and it does not connect two mysteries.
 - ${PET_NAMES(s.user.name)}
 ${settings.directorKnows ? `- WHAT PEOPLE KNOW is private and true for them. Use what is already there before you invent something new: the best event is often that someone who is here finally tells or shows a thing they know. Never contradict it, also not in details such as a time of day or a number. It comes out only through the person who knows it or through a trace that can be seen.
@@ -1450,7 +1498,7 @@ CHARACTERS
 ${list(s.characters.map(c => `${shortCard(c)}${aliasNote(c)}${c.goal ? ` Wants (private): ${c.goal}` : ''}${c.relationship ? ` To ${s.user.name}: ${c.relationship}` : ''}${settings.npcBonds && othersText(s, c).length ? ` To others: ${othersText(s, c).join(' / ')}` : ''}`))}
 ${foeLines(s, s.characters).length ? `\nOPPONENTS and what has changed for people. Private, and it comes out only when it shows. ${lossRule(s)}\n${list(foeLines(s, s.characters))}\n` : ''}${lifeNews(s).length ? `\nMEANWHILE, off-screen. Use it where it fits\n${list(lifeNews(s))}\n` : ''}
 ${settings.directorKnows ? `WHAT PEOPLE KNOW
-${[...s.characters].sort((a, b) => b.present - a.present).slice(0, 10).map(c => `${c.name}${c.present ? '' : ' (not here)'}:\n${list(c.knowledge.filter(k => k.text && !k.life).slice(-15).map(k => k.text))}`).join('\n') || '(nobody)'}
+${[...s.characters].sort((a, b) => b.present - a.present).slice(0, 10).map(c => `${c.name}${c.present ? '' : ' (not here)'}:\n${list(knownLines(s, c, c.knowledge.filter(k => k.text && !k.life).slice(-15)))}`).join('\n') || '(nobody)'}
 
 ` : ''}FACTS
 ${list(s.facts.map(f => f.text).filter(Boolean))}
@@ -1486,6 +1534,10 @@ function relevantTo(s, text) {
   const words = new Set(normWords(text));
   return s.characters.filter(c => c.present || normWords(c.name).some(w => w.length > 2 && !/^(?:professor|madam|the|mrs|two)$/.test(w) && (words.has(w) || words.has(w + 's'))));
 }
+function askedTwice(s, draft, history) {
+  const had = askedAgain(draft, history.filter(m => m.role === 'story').map(m => m.text)).join(' ');
+  return askedBy(s, draft, present(s).map(c => c.id)).flatMap(q => { const c = s.characters.find(x => x.id === q.who), o = had.includes(`"${q.text}"`) ? null : questionsOf(s, history, c).list.find(x => sameQuestion(x, q.text)); return o ? [`${c.name} asks "${q.text}" and has already asked "${o}" a little while ago. If that means the same, delete the question and what belongs only to it`] : []; }).slice(0, 3);
+}
 function checkerPrompt(ctx, draft, leaks, stock = []) {
   const { story: s, history, userMsg } = ctx;
   const recent = history.slice(windowStart(history.length, settings.historySize));
@@ -1493,17 +1545,17 @@ function checkerPrompt(ctx, draft, leaks, stock = []) {
 `You check a draft passage of an interactive story for errors. You are a proofreader for facts, not an author. Read the draft once, decide quickly, and report only what you can prove from the text below. When in doubt, it is fine: a wrong correction is worse than a small mistake.
 
 Report a problem only if the draft
-1. contradicts the fact list, a document below (wrong content, wrong article number, invented rules), the world description or the scene state. For an existing work, report a canon error only if you are certain
+1. contradicts the fact list, a document below (wrong content, wrong article number, invented rules), the world description or the scene state. For an existing work, report a canon error only if you are certain. If ${s.user.name} goes somewhere or back to somebody in the last message, never change the place: then the scene entry may be the mistake
    This includes the timeline: it is an error to claim that something shared already happened, for example days of lessons, if the timeline leaves no room for it or if ${s.user.name} just said otherwise and nothing contradicts that. The date alone and the calendar of an original work are no proof
 2. lets a character know, mention or react to something that is not in their knowledge list, not in an event they saw, and not ordinary general knowledge for that person. You see only the last part of the story. The lists are short and leave things out, so that something is missing there proves nothing. Report it only if this person clearly cannot know it, because it was said or done without them. Everyone named in "seen by" has heard and seen all of that passage, also what was said to somebody else
 3. makes ${s.user.name} speak, act, think, feel or decide. ${s.user.name} belongs to the user. It is also an error if the draft ignores what ${s.user.name} just did, or lets others stop it without a strong reason, or if ${s.user.name} examines, listens to or tries something and the draft does not say what comes of it. What ${s.user.name} sees, hears or feels under the hands as the result of the own action is allowed. Then cut the interference, and if needed add one short sentence that shows the action taking effect
 4. gives lines or actions to someone who is not present
 5. lets a character react to something that exists only in the text and not in the scene: the wording of the narration, a description or label that nobody said aloud, a mistake in it, an unspoken feeling or intention, or the fact that this is a story. Example: the narration says "I follow the older boy" and she answers "I'm not a boy". Remove that reaction completely and keep the rest
 6. lets a second character give the same information that another character gives in this draft. Delete the second one, nothing else
-7. contradicts itself or the recent events in a way that cannot be true: where people are, what they hold or wear, what was just said or done, who said it. Examples: someone sits down who is already sitting, uses a thing they have put away, or answers a question that nobody asked. Something that merely was not mentioned before, such as someone getting up in between, is not an error. Change only the few words that are wrong
+7. contradicts itself or the recent events in a way that cannot be true: where people are, what they hold or wear, what was just said or done, who said it, what the same person wants, offers or has already admitted. Examples: someone sits down who is already sitting, uses a thing they have put away, or answers a question that nobody asked. Something that merely was not mentioned before, such as someone getting up in between, is not an error. Change only the few words that are wrong
 8. breaks a note under NOTES ON THIS DRAFT
 9. gives a real name in the narration to somebody who is listed below only with a description, or to somebody new, although the name stands nowhere in the story so far, the facts or the recent events and has not been said or read earlier in the draft. Put a short description in its place, such as "the man in the grey coat". A name that somebody says aloud in the draft is right, and the narration may use it from then on. Everybody listed with a name keeps it, and so do well-known people of an existing work who are not listed with a description
-${settings.explainNew ? `10. lets somebody refer to a certain person, thing or event as if ${s.user.name} knew it, although it stands nowhere in the story so far, the facts or the recent events, and the draft does not say what it is, so that the reader must think they have missed a scene. That it stands in a knowledge list does not mean that ${s.user.name} knows it. Correct it with as few words as possible: say what it is, in a few words taken from that list, or delete the reference. If the explanation would give away a secret or a plan, always delete. An open hint such as "there is something I am not telling you" is right and stays, and so does everything that explains itself
+${settings.explainNew ? `10. lets somebody mention a certain person, thing or event as if ${s.user.name} knew it, although it stands nowhere in the story so far, the facts or the recent events, or is marked below as new to ${s.user.name}, and the draft does not say what it is. Correct it with as few words as possible: say what it is, with words from that person's list, or delete the reference. If that would give away a secret or a plan, always delete. An open hint such as "there is something I am not telling you" is right and stays
 ` : ''}Characters may be wrong, guess, exaggerate, joke or lie, and they may say things about people and places that are recorded nowhere. That is not an error${settings.explainNew ? ', as long as point 10 is kept' : ''}. A way of speaking listed below is always right, with its nicknames and pet phrases, whoever they are said to. Style is not an error unless a note says so.
 
 If there is nothing to report: {"ok": true, "problems": [], "corrected_text": ""}
@@ -1517,7 +1569,7 @@ ${list([...s.facts].sort((a, b) => b.pinned - a.pinned).map(f => f.text).filter(
 ${s.summary.text || '(just started)'}
 
 WHAT EACH CHARACTER KNOWS
-${relevantTo(s, draft + ' ' + (userMsg ? visible(userMsg.text) : '')).map(c => `${c.name}${aliasNote(c)}:${c.voice ? `\nWay of speaking: ${c.voice.replace(/\s*\n\s*/g, ' ')}` : ''}\n${list([...c.knowledge.map(k => k.text).filter(Boolean), ...truthsHeard(s, userMsg ? [...history, userMsg] : history, c).map(x => `Heard from ${s.user.name}: ${x}`)])}`).join('\n') || '(no characters)'}
+${relevantTo(s, draft + ' ' + (userMsg ? visible(userMsg.text) : '')).map(c => `${c.name}${aliasNote(c)}:${c.voice ? `\nWay of speaking: ${c.voice.replace(/\s*\n\s*/g, ' ')}` : ''}\n${list([...knownLines(s, c), ...truthsHeard(s, userMsg ? [...history, userMsg] : history, c).map(x => `Heard from ${s.user.name}: ${x}`)])}`).join('\n') || '(no characters)'}
 
 ${docsText(s, [draft, userMsg ? visible(userMsg.text) : '', ...history.slice(-2).map(m => line(s, m))], null, ctx.docs)}
 TIMELINE OF THE STORY
@@ -1535,7 +1587,7 @@ ${list([...(cheatText(userMsg) ? [`The user gave this instruction for the passag
 It is only a plan. The draft may tell it differently, use other words, other gestures and other small details or leave parts out. A difference from the plan alone is never an error and never a reason to change the draft. Only point 9${settings.explainNew ? ' and point 10 hold' : ' holds'} for it too`] : []), ...(userMsg?.move ? [`The scene has just changed, and that is correct. ${moveText(s, userMsg.move)}`] : []), ...[false, true].map(ok => [ok, present(s).filter(c => ctx.background?.includes(c.id) && mayAnswer(userMsg, c) === ok).map(c => c.name).join(', ')]).filter(x => x[1]).map(([ok, who]) => `These people stay in the background: ${who}. Delete anything they say and any interference by them${ok ? `, unless ${s.user.name} has just spoken to them or turned to them. Then a short answer by them is right and stays` : ''}.`), ...(l => l.length ? [`What has changed for people here, and is right: ${l.join(' / ')}. It is an error if somebody else knows about it who has not seen it or been told.`] : [])(foeLines(s, present(s))),
     ...(l => l.length ? [`${l.map(c => c.name).join(', ')}: opponent${l.length > 1 ? 's' : ''} of ${s.user.name}. In a contest with them, point 3 does not count against them: what ${s.user.name} does must happen as an attempt, but its result is open, also if the message names one. That they dodge, block, strike back or trick, and that ${s.user.name} is hit, hurt, held or loses something by it, is right and stays. It is an error only if the attempt is missing altogether, if ${s.user.name}'s next action is decided, if an opponent uses something about ${s.user.name} that they neither saw nor were told, or if this is broken: ${lossRule(s)}`] : [])(foesHere(s)), ...(l => l.length ? [`Also here, although without a card and a knowledge list: ${l.map(g => g.text).join(', ')}. What they say and do is right and stays, unless it contradicts the recent events.`] : [])(strangers(s)), ...(userMsg ? truths(userMsg.text) : []).map(x => `This is true in this world and never an error, even if it differs from canon. Nobody may show it to be wrong or reject it, not even in a roundabout way such as "that does not belong in the sum". If someone does, replace that line with a short one in which they accept it: ${x}`), ...lengthNote(draft, 40 + (ctx.direction ? 40 : 0) + 20 * Math.max(0, Object.values(ctx.notes || {}).filter(x => x.spoken_points?.length).length - 1)),
     ...leaks.map(l => `"${l}" is private information that nobody present knows. Remove it and any reaction to it.`),
-    ...[...stock, ...tasteHits(draft), ...gestureHits(draft), ...askedAgain(draft, history.filter(m => m.role === 'story').map(m => m.text))].map(x => `Style: ${x}.`)])}
+    ...[...stock, ...tasteHits(draft), ...gestureHits(draft), ...askedAgain(draft, history.filter(m => m.role === 'story').map(m => m.text)), ...askedTwice(s, draft, history)].map(x => `Style: ${x}.`)])}
 
 DRAFT
 ${draft}` }];
@@ -1788,7 +1840,7 @@ RULES
 - Everyone who is here now with ${u} cannot be there: ${present(s).map(c => c.name).join(', ') || 'nobody'}.
 - It happens at about the same time as the current scene, unless the wish says otherwise.
 - Show something that makes the reader curious: a decision, a conversation, a sign. Do not explain it and do not give away a hidden plan completely.
-- Everyone acts according to their card, goal and knowledge. Nobody knows more than that.
+- Everyone acts according to their card, goal and knowledge. Nobody knows more than that, and nobody mentions something that is said to have happened before, unless it stands below.
 - Only what could be seen or heard. No inner thoughts.
 ${formRule(s)}- ${PET_NAMES(u)}
 - ${LIMITS}
@@ -2146,7 +2198,7 @@ async function stepCharacters(ctx) {
         handle: ({ value: v }) => {
           const o = { intent: str(v.intent), action: str(v.action), spoken_points: arr(v.spoken_points).map(str).filter(Boolean), to: str(v.speaks_to).trim(), mood: str(v.mood) };
           if (!o.intent && !o.action && !o.spoken_points.length) throw new StepError('json', 'The answer had none of the expected fields');
-          return o;
+          o.spoken_points = dropAsked(s, ctx, npc, o.spoken_points); return o;
         } });
       p.done();
     } catch (e) {
@@ -4899,26 +4951,30 @@ ${task || mood}
 
 Write your next message.` }];
 }
-/* Who says what in a passage: paragraph by paragraph, by the name that stands outside the quotation marks. */
-function askedBy(s, text) {
-  const out = [];
+/* Who asks what in a passage, paragraph by paragraph: by the name that stands outside the quotation marks. Without a name it is
+   the only person there whom "he" or "she" fits, or else whoever was named last. */
+function askedBy(s, text, here = []) {
+  const out = []; let carry = null; const sexes = c => { const l = c.card.split('\n')[0]; return /\bshe\b/i.test(l) ? 'f' : /\bhe\b/i.test(l) ? 'm' : sexOf(normWords(c.name)); };
   for (const p of text.split(/\n+/)) {
-    const l = [...p.matchAll(/["“]([^"“”]+)["”]/g)].flatMap(m => m[1].split(/(?<=[.!?…])\s+/)).map(x => x.trim()).filter(x => /\?$/.test(x)); if (!l.length) continue;
     const bare = normWords(p.replace(/["“][^"“”]*["”]/g, ' . ')), at = c => Math.min(...namesOf(c).flatMap(n => normWords(n).filter(w => w.length > 2 && !FILL.has(w) && !LOOKS.has(w))).map(w => { const i = bare.indexOf(w); return i < 0 ? 1e6 : i; }), 1e6);
-    const who = s.characters.map(c => [at(c), c]).filter(x => x[0] < 1e6).sort((a, b) => a[0] - b[0])[0]; if (who) for (const x of l) out.push({ who: who[1].id, text: x });
+    let who = s.characters.map(c => [at(c), c]).filter(x => x[0] < 1e6).sort((a, b) => a[0] - b[0])[0]?.[1];
+    if (!who) { const sex = bare.find(w => w === 'he' || w === 'she'), fit = s.characters.filter(c => here.includes(c.id) && (!sex || !sexes(c) || sexes(c) === (sex === 'he' ? 'm' : 'f'))); who = fit.length === 1 ? fit[0] : sex && fit.includes(carry) ? carry : null; }
+    if (who) carry = who; else continue;
+    for (const x of [...p.matchAll(/["“]([^"“”]+)["”]/g)].flatMap(m => m[1].split(/(?<=[.!?…])\s+/)).map(x => x.trim()).filter(x => /\?$/.test(x))) out.push({ who: who.id, text: x });
   }
   return out;
 }
 const QWORD = /\b(?:who|whom|whose|what|where|when|why|how|which)\b/i;
-function sameQuestion(a, b) {
+/* strict: for taking a question out. Otherwise it is only counted or pointed out. */
+function sameQuestion(a, b, strict) {
   const key = t => { const q = QWORD.exec(t)?.[0].toLowerCase(), l = normWords(t).filter(w => w.length > 2 && !PLAIN.has(w) && !/^(?:really|think|know|want|going|about|then|mean|tell|say|said)$/.test(w)).map(w => w.length > 4 ? w.replace(/(?:ing|ed|es|s)$/, '') : w); return new Set([...l, ...(q ? ['?' + q] : [])]); };
-  const x = key(a), y = key(b), n = [...x].filter(w => y.has(w)).length, real = [...x].filter(w => y.has(w) && w[0] !== '?').length; return real > 0 && n >= 2 && n / Math.min(x.size, y.size) >= 0.6;
+  const x = key(a), y = key(b), n = [...x].filter(w => y.has(w)).length, real = [...x].filter(w => y.has(w) && w[0] !== '?').length; return real > 0 && n >= 2 && (!strict || real > 1 || Math.max(x.size, y.size) < 3) && n / (strict ? Math.max(x.size, y.size) : Math.min(x.size, y.size)) >= 0.6;
 }
 /* Looks at the newest reply. Gives [kind, text, earlier message] for everything that breaks the flow. */
 function longCheck(s, reply, before, task) {
   const out = [], i = s.messages.indexOf(reply), old = s.messages.slice(0, i).filter(m => m.role === 'story' && !m.aside).slice(-8), tr = reply.trace || {};
-  const was = old.flatMap(m => askedBy(s, m.text).map(q => ({ ...q, n: s.messages.indexOf(m) + 1 })));
-  for (const q of askedBy(s, reply.text)) { const o = was.findLast(x => x.who === q.who && sameQuestion(x.text, q.text)); if (o) out.push(['question', `${nameOf(s, q.who)}: "${q.text}" Before: "${o.text}"`, o.n]); }
+  const was = old.flatMap(m => askedBy(s, m.text, m.witnesses).map(q => ({ ...q, n: s.messages.indexOf(m) + 1 })));
+  for (const q of askedBy(s, reply.text, reply.witnesses)) { const o = was.findLast(x => x.who === q.who && sameQuestion(x.text, q.text)); if (o) out.push(['question', `${nameOf(s, q.who)}: "${q.text}" Before: "${o.text}"`, o.n]); }
   // names: what the player could have read or heard so far, and what is said aloud in this passage
   const seen = new Set(normWords([testRun.long.known, ...s.messages.slice(0, i).map(m => m.text), ...(reply.text.match(/["“][^"“”]*["”]/g) || [])].join('\n'))), bare = reply.text.replace(/["“][^"“”]*["”]/g, ' ¶ ');
   const people = new Set(s.characters.flatMap(c => [c.name, ...arr(c.aliases)]).filter(n => !isDescription(n)).flatMap(n => n.split(/\s+/)).filter(w => /^\p{Lu}\p{Ll}{2,}/u.test(w) && !ROLES.test(w))), fresh = new Set();
