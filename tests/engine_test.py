@@ -158,7 +158,7 @@ T={
 }
 from beta_checks import T as T2;T.update(T2)
 # not yet in the normal version
-if 'function runFresh' not in open(SRC,encoding='utf-8').read():T={k:v for k,v in T.items() if not k.startswith('fresh story')}
+if 'function runFresh' not in open(SRC,encoding='utf-8').read():T={k:v for k,v in T.items() if not k.startswith(('fresh story','check shows progress'))}
 only=[x for x in sys.argv[1:] if x!='beta']
 if only:T={k:v for k,v in T.items() if any(x in k for x in only)}
 bad=0;tot=0

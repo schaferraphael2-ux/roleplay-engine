@@ -75,7 +75,7 @@ main{flex:1;min-height:0;display:flex;position:relative}
 .saved{font-size:.93rem;margin-top:4px}.saved summary{color:var(--dim);font-size:.86rem;cursor:pointer;min-height:40px;display:flex;align-items:center}.saved summary::before{content:"✓";margin-right:6px}
 #foot{background:var(--surface);border-top:1px solid var(--line);padding:8px 20px max(10px,env(safe-area-inset-bottom))}
 #foot>*{max-width:46rem;margin-inline:auto}
-#progress{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.88rem;color:var(--dim);padding:2px 0 8px;font-variant-numeric:tabular-nums}
+.freshRow{margin-bottom:8px}.freshRow .hint{margin:2px 0 0}.freshRow small{color:var(--dim)}.freshRow.wait{opacity:.6}.freshRow.run{border-color:var(--accent)}.freshRow.fail{border-color:var(--bad)}#progress{align-items:center;display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.88rem;color:var(--dim);padding:2px 0 8px;font-variant-numeric:tabular-nums}
 .st::before{content:"○ "}
 .st.run{color:var(--accent);font-weight:600}.st.run::before{content:"◐ "}
 .st.done::before{content:"✓ "}
@@ -2844,7 +2844,7 @@ async function copyText(text) {
   catch { const e = h('textarea', { rows: 12, readonly: true, 'aria-label': 'Report' }); e.value = text; openDialog('Report', h('p', { class: 'hint' }, 'Copy this text and paste it into your chat with Claude.'), e); e.focus(); e.select(); }
 }
 async function runReview(s, n, note) {
-  if (background.has('review') || !hasKey()) return; const ctrl = new AbortController(), cost = { total: 0, steps: {} }, { messages, ref } = reviewPrompt(s, n, note), p = track(null, 'review'); background.set('review', ctrl); renderBusy();
+  if (background.has('review') || !hasKey()) return; if (!run && !background.size) { tracks = []; soloTracks = true; } const ctrl = new AbortController(), cost = { total: 0, steps: {} }, { messages, ref } = reviewPrompt(s, n, note), p = track(null, 'review'); background.set('review', ctrl); renderBusy();
   try {
     const v = await callStep({ step: 'review', json: true, signal: ctrl.signal, bill: biller(s, cost)('review'), onRetry: p.retry, messages, handle: ({ value, cut }) => { if (cut || !('fixes' in value || 'answer' in value)) throw new StepError('json', 'The answer was incomplete'); return value; } });
     const fixes = arr(v.fixes).map(x => toFix(s, x, ref)).filter(Boolean).slice(0, 12); for (const f of fixes) f.from = originOf(s, f);
@@ -3000,23 +3000,46 @@ function buildFresh(s, P, w, answers, added, kept) {
   return { story: normFresh(c), rep };
 }
 const normFresh = c => { const x = normStory(JSON.parse(JSON.stringify(c))); x.title = c.title; x.user.name = c.user.name; return x; };
+/* What the user sees meanwhile: one line per part, what it is for, how long it has been running and what came of it.
+   Only numbers and names, never anything from the plan. */
+let freshRun = null;
+const clock = ms => { const x = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`; };
+const freshHead = () => { const r = freshRun, n = r.rows.filter(x => x.state === 'done').length; return `Fresh story: ${n} of ${r.rows.length} parts done, ${clock(Date.now() - r.t0)}`; };
+function renderFreshRun() {
+  const r = freshRun; if (!r?.box?.isConnected) return; const now = Date.now(), MARK = { wait: '○', run: '…', done: '✓', fail: '✗' }, WORD = { wait: 'waiting', run: 'running', done: 'done', fail: 'failed' };
+  r.box.replaceChildren(h('p', {}, h('b', {}, `${r.rows.filter(x => x.state === 'done').length} of ${r.rows.length} parts done`), ` · ${clock(now - r.t0)}${r.cost.total ? ` · ${money2(r.cost.total)} so far` : ''}`),
+    ...r.rows.map(x => h('div', { class: 'box freshRow ' + x.state }, h('b', {}, `${MARK[x.state]} ${x.title}`), h('small', {}, ` ${WORD[x.state]}${x.t0 ? ' ' + clock((x.t1 || now) - x.t0) : ''}`), h('p', { class: 'hint' }, x.note || x.what))));
+}
+function showFreshRun() {
+  if (!freshRun) return; freshRun.box = h('div', { role: 'status' });
+  openDialog('Writing your fresh story', freshRun.box, h('p', { class: 'hint' }, `${freshRun.model} thinks before it writes, so a part can run for a minute or two without anything new here. Keep this page open. You can close this window and bring it back with "Show" above the text box. The original story is not changed.`), h('div', { class: 'row' }, btn('Stop, create nothing', () => { $('#dlg').close(); background.get('fresh')?.abort(); }, 'danger')));
+  renderFreshRun(); $('#dlg .end button').focus();      // not on Stop
+}
 async function runFresh(orig, kept) {
   if (background.has('fresh') || !hasKey()) return;
-  const s = normFresh(orig), purse = { totalCost: 0 }, cost = { total: 0, steps: {} }, bill = biller(purse, cost)('fresh'), ctrl = new AbortController(), P = freshPrompts(s), model = settings.steps.fresh.model; let p; kept = Math.min(kept, s.messages.length);
-  background.set('fresh', ctrl); renderBusy();
-  const call = (label, messages, test) => { const q = p = track(null, 'fresh', label); return callStep({ step: 'fresh', json: true, signal: ctrl.signal, bill, onRetry: q.retry, messages, handle: ({ value, cut }) => { if (cut) throw new StepError('json', 'The answer was cut off'); const x = test(value); if (!x) throw new StepError('json', 'The answer was incomplete'); return x; } }).then(x => { q.done(); return x; }, e => { q.fail(e); throw e; }); };
+  const s = normFresh(orig), purse = { totalCost: 0 }, cost = { total: 0, steps: {} }, bill = biller(purse, cost)('fresh'), ctrl = new AbortController(), P = freshPrompts(s), model = settings.steps.fresh.model; kept = Math.min(kept, s.messages.length);
+  const people = g => ({ title: g.map(c => shortName(c.name)).join(', '), what: 'Card, way of speaking, goal, relationships and at most 12 memories each.', state: 'wait', g });
+  const first = { title: 'The whole story', what: `Reads all ${s.messages.length} messages. Writes the summary and the facts, and looks for people nobody recorded.`, state: 'wait' }, last = { title: 'Putting it together', what: 'The program checks every memory: was this person really there? Then it builds the new story.', state: 'wait' };
+  const me = freshRun = { t0: Date.now(), rows: [first, ...freshGroups(P.cast).map(people), last], cost, model: model.split('/').pop(), box: null };
+  background.set('fresh', ctrl); showFreshRun(); renderBusy(); let awake = null; try { awake = await navigator.wakeLock?.request('screen'); } catch {}      // a tablet that goes to sleep would cut the connection
+  const end = () => { if (freshRun === me) freshRun = null; background.delete('fresh'); try { awake?.release(); } catch {} renderBusy(); };
+  const WHY = e => e.kind === 'timeout' ? 'it took too long' : e.cut || /cut off/.test(e.message) ? 'the answer was cut off' : e.kind === 'network' ? 'the connection was lost for a moment' : e.status === 429 ? 'the provider is busy' : 'the answer was incomplete';
+  const call = (row, messages, test) => { Object.assign(row, { state: 'run', t0: Date.now() }); renderProgress(); return callStep({ step: 'fresh', json: true, signal: ctrl.signal, bill, onRetry: e => { row.note = `Trying once more, because ${WHY(e)}.`; renderProgress(); }, messages, handle: ({ value, cut }) => { if (cut) throw new StepError('json', 'The answer was cut off'); const x = test(value); if (!x) throw new StepError('json', 'The answer was incomplete'); return x; } }).then(x => { Object.assign(row, { state: 'done', t1: Date.now(), note: '' }); renderProgress(); return x; }, e => { Object.assign(row, { state: 'fail', t1: Date.now() }); renderProgress(); throw e; }); };
   try {
-    const w = await call('The story as a whole', P.world, v => joined(v.summary).trim() && Array.isArray(v.facts) ? v : null), added = [];
+    const w = await call(first, P.world, v => joined(v.summary).trim() && Array.isArray(v.facts) ? v : null), added = [];
     for (const n of arr(w.new_people)) { const nid = str(n?.id).trim().toUpperCase(), name = str(n?.name).trim(), seen = freshNumbers(n?.seen).filter(y => P.ref.get(y)?.m); if (!/^N\d+$/.test(nid) || !name || name.length > 60 || !seen.length || isUserName(s, name) || findChar(s, name) || added.some(y => y.nid === nid || sameText(y.name, name))) continue; added.push({ nid, id: uid(), name, seen, knowledge: [], aliases: [] }); }
-    const groups = freshGroups([...P.cast, ...added]); let done = 0;
-    const got = await Promise.all(groups.map(g => call(`People, ${g.map(c => shortName(c.name)).join(', ')}`, P.people(g, added), v => { const l = arr(v.people).filter(x => x && typeof x === 'object'); return g.every(c => l.some(x => str(x.id).trim().toUpperCase() === (c.nid || P.pid.get(c.id)) && joined(x.card))) ? l.filter(x => g.some(c => str(x.id).trim().toUpperCase() === (c.nid || P.pid.get(c.id)))) : null; })));
+    first.note = `Summary written, ${w.facts.length} fact${w.facts.length === 1 ? '' : 's'}. ${added.length ? `New people found: ${added.map(x => x.name).join(', ')}.` : 'Nobody was missing.'}`;
+    const groups = freshGroups([...P.cast, ...added]).map(people); me.rows = [first, ...groups, last]; renderProgress();
+    const got = await Promise.all(groups.map(row => call(row, P.people(row.g, added), v => { const l = arr(v.people).filter(x => x && typeof x === 'object'), num_ = c => c.nid || P.pid.get(c.id), is = (x, c) => str(x.id).trim().toUpperCase() === num_(c); return row.g.every(c => l.some(x => is(x, c) && joined(x.card))) ? l.filter(x => row.g.some(c => is(x, c))) : null; })
+      .then(l => { const old = row.g.reduce((a, c) => a + arr(c.knowledge).length, 0), fresh = l.reduce((a, x) => a + arr(x.memories).length + (joined(x.past?.text) ? 1 : 0), 0); row.note = old ? `${old} old memories, ${fresh} new ones suggested.` : `${fresh} memories suggested.`; renderProgress(); return l; })));
+    Object.assign(last, { state: 'run', t0: Date.now() }); renderProgress(); await sleep(0);
     const { story: c, rep } = buildFresh(s, P, w, got.flat(), added, kept);
     c.totalCost = cost.total; c.renewed = readRenewed({ ...rep, at: Date.now(), from: s.id, messages: s.messages.length, kept, model, cost: cost.total, secret: secretOut(s) });
-    background.delete('fresh'); renderBusy(); addStory(c); const show = () => { if (openStory(c.id)) showRenewed(c); };
+    const mine = !!me.box?.isConnected && $('#dlg').open; if (mine) $('#dlg').close(); end(); addStory(c); const show = () => { if (openStory(c.id)) showRenewed(c); };
     if (story === orig && !run && !editing && !setup && !$('#dlg').open && !$('#input').value.trim()) show(); else toast('The fresh story is ready.', 'Open', show);
   } catch (e) {
-    ctrl.abort(); background.delete('fresh'); renderBusy(); renderTotal();
-    if (!isAbort(e)) showError(`No fresh story was created, and nothing was changed. ${e.message}.${cost.total ? ` The attempt cost ${money2(cost.total)}.` : ''}`, () => runFresh(orig, kept)); else toast('Stopped. No fresh story was created.');
+    ctrl.abort(); if (me.box?.isConnected && $('#dlg').open) $('#dlg').close(); const at = me.rows.find(x => x.state === 'fail'); end(); renderTotal();
+    if (!isAbort(e)) showError(`No fresh story was created, and nothing was changed. ${at ? `The part "${at.title}" failed: ` : ''}${e.message}.${cost.total ? ` The attempt cost ${money2(cost.total)}.` : ''}`, () => runFresh(orig, kept)); else toast('Stopped. No fresh story was created.');
   }
 }
 /* A fresh story is much smaller than the old one. With a reserve for longer cards. */
@@ -4028,10 +4051,11 @@ function showTrace(m) {
 /* ---------- footer: progress, errors, chips ---------- */
 function renderProgress() {
   const box = $('#progress'), busy = run || background.size;
+  if (freshRun) { box.hidden = false; box.replaceChildren(h('span', { class: 'st run' }, freshHead()), btn('Show', showFreshRun, 'plain')); renderFreshRun(); return; }
   if (!settings.showProgress || !tracks.length || (!busy && !tracks.some(t => t.state === 'run'))) { box.hidden = true; return; }
   box.hidden = false;
   const items = [], now = Date.now(), sec = t => ' ' + Math.max(0, Math.round(((t.t1 || now) - t.t0) / 1000)) + 's';
-  const plan = ['scene', 'setup', 'characters', 'director', 'narrator', 'checker', 'archivist', 'bonds', 'life', 'summary'], quiet = ['summary', 'bonds', 'life', ...(settings.useChecker ? [] : ['checker']), ...(settings.useArchivist ? [] : ['archivist']), 'setup', 'director', ...(settings.sceneCheck && !tracks.some(t => t.step === 'characters') ? [] : ['scene'])];
+  const plan = ['scene', 'setup', 'characters', 'director', 'narrator', 'checker', 'archivist', 'bonds', 'life', 'summary', 'review'], quiet = ['review', 'summary', 'bonds', 'life', ...(settings.useChecker ? [] : ['checker']), ...(settings.useArchivist ? [] : ['archivist']), 'setup', 'director', ...(settings.sceneCheck && !tracks.some(t => t.step === 'characters') ? [] : ['scene'])];
   for (const step of plan) {
     const ts = tracks.filter(t => t.step === step);
     if (!ts.length) { if (!quiet.includes(step) && !soloTracks) items.push(h('span', { class: 'st' }, STEP_INFO[step].label)); continue; }
@@ -4459,7 +4483,7 @@ function testStory() {
 }
 const testIdle = async () => { for (let i = 0; i < 1500 && (run || background.size); i++) await new Promise(z => setTimeout(z, 200)); };
 async function testSay(text, cheat) { $('#input').value = text; if (cheat) showCheat(true, cheat); const n = story.messages.length; await send(); await testIdle(); if (story.messages.length < n + 2) throw new Error('no reply'); }
-const BUILD = 14;      // goes up when prompts change, so that results can be compared
+const BUILD = 15;      // goes up when prompts change, so that results can be compared
 const TEST_STEPS = [
   ['relationships', async () => { await workOutBonds(); }],
   ['power', async () => { const p = readPower({ idea: 'Whenever I seal a deal with a handshake, I get a part of what the other person can do. Nobody else knows.' }); story.user.powers.push(p); await workOutPower(story, p, () => save(), () => {}, (x, bad) => { if (bad) throw new Error(x); }); if (!p.rules.trim() && !story.user.powers[0].rules.trim()) throw new Error('no rules'); }],
