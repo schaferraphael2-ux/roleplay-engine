@@ -1398,7 +1398,7 @@ function archivistPrompt(s, userMsg, reply, refs = entryRefs(s, reply)) {
 - facts: things that are now objectively true in the story world. Claims, opinions and plans of characters are not facts. At most 2.${sureFields(s) ? ` Exception: what ${s.user.name} explains about ${sureFields(s)} is correct in this world. Record a principle or method that ${s.user.name} explains there as a fact, starting with "In this world", with "sure": true, if it could matter again. Never record that it is wrong or was corrected.` : ''}
 - knowledge: something a character would still need weeks from now: a secret, a promise, an appointment, a debt, a discovery, a name, a decision, something that changes how they see someone. Ask yourself whether they would tell a friend about it next week. Not the course of a conversation: no questions, refusals, remarks, opinions, offers in a running negotiation or single moves of a fight. Everyone remembers the latest events anyway. Only the result counts. "who" lists everyone who learned it, only from the witnesses named below. Write one entry per piece of information, never one per person. If someone was only told something, write "X said that ...". What someone assumes, guesses, suspects or accuses another of is not a fact and nobody "learned" it: leave it out, or write "X believes that ..." if it will matter. That holds also for what someone claims about ${s.user.name}. What ${s.user.name} really did or said counts only if it stands in ${s.user.name}'s own words or in the narration. Usually none, at most 2.
 ${settings.updateOld ? `- updates: entries from EXISTING FACTS and EXISTING KNOWLEDGE that the new passage has made out of date: something was handed over, sold, paid, said or done that was still to come, a promise was kept, a plan was carried out or dropped, an object or a person is somewhere else now, a condition is over. Go through the numbered entries and compare. "ids": the numbers of all entries this concerns, also the same thing with several people. "text": the entry as it is right now, with the result, for example "Rico sold the crate to Tasha for fifteen hundred" instead of "Rico has to get rid of the crate". Leave "text" empty if nothing of it is worth remembering. Keep whatever else the entry says and is still true. An entry about something that simply happened in the past stays as it is. Do not record the same result again under facts or knowledge. Usually empty, at most 4.
-${settings.growGoals ? '- goals_done: names of witnesses whose goal, listed with them below, has just been reached or become impossible. Usually empty.\n' : ''}` : ''}- scene: only what actually changed. Use null for unchanged fields. enter and leave are names of people who arrived or left.
+${settings.growGoals ? '- goals_done: names of witnesses whose goal, listed with them below, has just been reached or become impossible. Usually empty.\n' : ''}` : ''}- scene: only what actually changed. Use null for unchanged fields. enter: everyone who is there in the new passage, acts or speaks and is not in the list of the people present yet. This holds also for people without a name: then give a short description from the passage, such as "man in the grey coat". Never leave them out, also if all other lists are empty. Not people who are only talked about, and no crowds or passers-by. leave: people who went away.
 - KNOWN PEOPLE lists everyone the story knows. Always use exactly the name that stands there, also if the passage uses a nickname, a title, only a first or last name, or another description. Judge by who is meant, not by similar spelling: Tasha and Natasha may be two people, Bill and William may be one. Put somebody new into enter only if nobody from that list can be meant.
 ${settings.knowPeople ? `- people: only if the passage shows something new about what somebody is called or who they are. Usually empty. "who": the name from KNOWN PEOPLE. "name": the new name, without explanations. "kind": "real" if the list has only a description, a nickname or a part of the name and this is what they are really called, "called" if somebody uses another name or a nickname for them. "same_as": if it turns out that they are another person from the list, that person's exact name, otherwise empty. The name has to belong to this person themselves: if a man says who his boss is, that is the boss's name and not his. If the name could be a lie or it is not clear whose it is, "sure" is false.
 ` : ''}
@@ -1437,7 +1437,7 @@ ${(i => s.messages.slice(0, i < 0 ? undefined : i))(s.messages.findIndex(m => m.
 
 ` : ''}WITNESSES OF THE NEW PASSAGE: ${seen.join(', ') || 'nobody'}${(h => h ? `\nATTENTION, two places: the first half of what ${s.user.name} did was perceived only by ${h.first.map(id => nameOf(s, id)).filter(Boolean).join(', ') || 'nobody'}, the rest only by the witnesses above. Everyone learns only from their own half, and both groups may be named in "who".` : '')(halves(s, userMsg, reply))}
 
-NEW PASSAGE
+${(l => l.length ? `HINT: probably new in this passage and missing in the records: ${l.join(', ')}\n\n` : '')(reply.aside ? [] : newcomers(s, reply.text))}NEW PASSAGE
 ${[userMsg && (userMsg.split ? witnessedLines(s, userMsg).join('\n') : line(s, userMsg)), line(s, reply)].filter(Boolean).join('\n\n')}` }];
 }
 
@@ -1981,6 +1981,40 @@ function actsIn(s, c, text) {
   const m = new RegExp(`(?:^|[.!?…:¶]\\s+|\\n\\s*|,?\\s(?:and|und)\\s)(?:(?:Then|And|Dann|Und)\\s)?(?:${n.join('|')})\\s+(\\p{Ll}+)`, 'u').exec(t);
   return !!m && !NOT.test(m[1]);
 }
+/* People without a name who speak in a passage although nobody knows them: "A man in a battered gray coat climbs out." Only
+   a safety net for the archivist, so it stays careful: a paragraph with speech and without anyone known, and a description
+   that says more than "the man". Gives the descriptions. */
+const PERSON_WORD = 'man|guy|boy|woman|girl|lady|gentleman|kid|teenager|stranger|guard|officer|cop|policeman|policewoman|driver|courier|bartender|barman|waiter|waitress|clerk|cashier|doorman|soldier|sailor|agent|nurse|doctor|medic|priest|nun|monk|beggar|merchant|vendor|shopkeeper|innkeeper|servant|maid|butler|porter|conductor|messenger|mechanic|janitor|watchman|farmer|hunter|knight|witch|wizard|thug|dealer|thief';
+function newcomers(s, text) {
+  const out = [], special = x => normWords(x).filter(w => !FILL.has(w) && !LOOKS.has(w) && !/^(?:small|tall|big|bigg|old|young|short|thinn|heavi|larg)er$/.test(w) && !Object.values(ANYONE).some(l => l.split(' ').includes(w)));
+  const known = [...s.characters.flatMap(namesOf), ...s.suggestions.filter(g => g.type === 'newchar').flatMap(g => [g.text, ...arr(g.aliases)])], here = present(s);
+  if (here.some(c => isDescription(c.name)) || strangers(s).length) return out;      // it may be them under another description
+  for (const p of text.split(/\n+/)) {
+    const bare = p.replace(/"[^"]*"|“[^”]*”|„[^“”]*[“”]|«[^»]*»/g, ' ¶ '); if (!bare.includes('¶')) continue;
+    const words = new Set(normWords(bare)); if (here.some(c => c.name.split(/\s+/).some(w => w.length > 2 && words.has(normWords(w)[0])))) continue;
+    for (const line of bare.split(/[.!?…:¶]\s+|^\s*¶\s*/u)) {
+      const m = new RegExp(`^(?:a|an|the)\\s+((?:[\\p{Ll}-]+\\s+){0,3}?)(${PERSON_WORD})(?![\\p{L}'’-])(.*)$`, 'iu').exec(line.trim()); if (!m || normWords(m[1]).some(w => FILL.has(w))) continue;
+      let name = (m[1] + m[2]).toLowerCase(); const q = /^\s+(in|with)\s+(.*)$/u.exec(m[3]);
+      if (q) {        // the description goes up to its verb or to a comma: "in a battered gray coat | climbs"
+        const raw = q[2].split(/\s+/).slice(0, 8), w = raw.map(x => x.replace(/[,;]$/, '')), l = [], verb = x => !!x && !FILL.has(x) && (/^\p{Ll}+(?:[^s]s|ed)$/u.test(x) || x.search(NOW) >= 0 || x.search(PAST) >= 0), noun = x => /^\p{Ll}+$/u.test(x || '') && !FILL.has(x) && !NO_NOUN.test(x);
+        for (let i = 0; i < w.length; i++) {
+          if (l.some(x => !FILL.has(x)) && verb(w[i]) && !verb(w[i + 1]) && !(/ed$/.test(w[i]) && noun(w[i + 1]))) { name += ` ${q[1]} ${l.join(' ')}`; break; }
+          l.push(w[i]); if (/[,;]$/.test(raw[i])) { name += ` ${q[1]} ${l.join(' ')}`; break; }
+        }
+      }
+      const x = special(name); if (!x.length || name.length > 60 || [...known, ...out].some(y => sameDescription(y, name))) continue;
+      if (here.some(c => { const w = normWords(c.card); return x.every(y => w.some(z => z.slice(0, 4) === y.slice(0, 4))); })) continue;       // someone known, described from the outside
+      out.push(name);
+    }
+  }
+  return out;
+}
+const NO_NOUN = /^(?:out|up|down|back|over|away|off|forward|past|around|across|closer|slowly|quickly|quietly)$/;
+/* Puts them on the list, to be accepted like the finds of the archivist. */
+function noteNewcomers(s, m) {
+  if (!settings.useArchivist || !settings.suggestPeople || m.role !== 'story' || m.aside || m.brk || s.suggestions.some(g => g.type === 'newchar' && g.msgId === m.id)) return;
+  for (const text of newcomers(s, m.text).slice(0, 1)) s.suggestions.push({ id: uid(), msgId: m.id, status: 'open', sure: false, type: 'newchar', text });
+}
 /* Produces one reply to userMsg (or simply continues, if userMsg is null). Appends it to the story. */
 async function generate(s, userMsg, retry) {
   const ctrl = new AbortController(); run = { ctrl, story: s }; ensurePrices(); tracks = []; soloTracks = false; clearErrors(); hideToast();
@@ -1988,6 +2022,7 @@ async function generate(s, userMsg, retry) {
   const at = userMsg ? s.messages.indexOf(userMsg) : s.messages.length, prev = s.messages[at - 1];
   if (prev && !prev.at && !prev.aside && !prev.brk) prev.at = { ...s.scene };
   if (userMsg) { syncTruths(s, userMsg); if (s === story) refreshPane(); }
+  for (const m of s.messages.slice(Math.max(0, at - 6, s.messages.slice(0, at).findLastIndex(x => x.move?.moved || x.jump || x.brk)), at)) noteNewcomers(s, m);      // in case the archivist missed somebody
   const ctx = { story: s, userMsg, history: s.messages.slice(0, at), notes: {}, direction: '', draft: '', final: '',
     trace: { status: '', draft: '', problems: [], auto: [], notes: {} }, flags: [], cost, signal: ctrl.signal, docs: new Set() };
   ctx.bill = biller(s, cost);
@@ -2175,6 +2210,7 @@ async function runArchivist(s, userMsg, reply, signal, bill) {
       const found = toSuggestions(s, reply, v, open, refs.ref); s.suggestions.push(...found);
       // Clear cases are saved directly. New characters always need a yes, because each one adds an API call per turn.
       if (settings.autoSave) for (const g of found) if (g.sure && g.type !== 'newchar') { acceptSuggestion(s, g); g.auto = true; }
+      if (!found.some(g => g.type === 'present' && g.value)) noteNewcomers(s, s.messages.find(m => m.id === first.id));
       s.messages.find(m => m.id === first.id).filed = true;
       if (s === story && found.some(g => g.auto)) refreshPane();
     }
@@ -2314,7 +2350,7 @@ function toSuggestions(s, reply, v, open = [], refs = new Map()) {
     const c = find(name), pending = g => g.status === 'open';
     if (c) { if (settings.saveScene && c.present !== val && !earlier.some(g => pending(g) && g.type === 'present' && g.charId === c.id && g.value === val)) add({ type: 'present', charId: c.id, value: val, text: '' }, isSure(sc)); }
     else if (!val) { const g = earlier.find(g => g.type === 'newchar' && g.status === 'open' && [g.text, ...arr(g.aliases)].some(x => sameText(x, name) || sameDescription(x, name))); if (g && strangerSince(s, g)) g.gone = [...arr(g.gone), reply.id]; }
-    else if (val && settings.suggestPeople && !earlier.some(g => g.type === 'newchar' && g.status !== 'accepted' && sameText(g.text, name))) add({ type: 'newchar', text: name });
+    else if (val && settings.suggestPeople && !earlier.some(g => g.type === 'newchar' && g.status !== 'accepted' && [g.text, ...arr(g.aliases)].some(x => sameText(x, name) || sameDescription(x, name)))) add({ type: 'newchar', text: name });
   }
   return out;
 }
@@ -2598,7 +2634,7 @@ async function rewriteBreak(m) {
   if (!r) return; if (first) first.text = r[0]; end.text = r[1]; end.cost = cost; save(s); renderAll(); toast('Written again.', 'Undo', () => restore(s, snap));
 }
 /* ---------- story check: a strong model looks for mistakes, only when the user asks for it ---------- */
-const FIXES = { bond: 1, plan: 1, knowledge: 1, fact: 1, person: 1, scene: 1, present: 1, summary: 1, power: 1, message: 1 };
+const FIXES = { newperson: 1, bond: 1, plan: 1, knowledge: 1, fact: 1, person: 1, scene: 1, present: 1, summary: 1, power: 1, message: 1 };
 /* Short codes for the kind of mistake. They go into the report that the user can pass on to whoever maintains the program. */
 const CODES = { OUT: 'an entry was true once but is over or out of date', DUP: 'the same thing is recorded twice', WHO: 'somebody knows something they neither saw nor were told', CLAIM: 'a guess, a lie or an opinion is recorded as the truth', WRONG: 'an entry is wrong from the start or mixes something up', PERSON: 'two people are mixed up, or a name is wrong', HERE: 'somebody is marked as present or absent although it is not so', PLACE: 'the place is wrong', TIME: 'date or time is wrong', MISS: 'something important was never recorded', GOAL: 'a goal no longer fits', BOND: 'a relationship no longer fits', POWER: 'a deal or a power is wrong', SUM: 'the summary is wrong', PLAN: 'the hidden plan no longer fits', TEXT: 'a passage contradicts an earlier one or a fact', OTHER: 'something else' };
 function readReview(o) {
@@ -2647,6 +2683,7 @@ Kinds of corrections. "id" is a number from the lists
 {"type": "fact", "id": "F2", "text": "new text, or empty to delete"} or, for a new fact, {"type": "fact", "id": "", "text": "..."}
 {"type": "person", "id": "C1", "field": "name, card, voice, goal or relationship", "text": "the complete new text of this field"}
 {"type": "present", "id": "C1", "value": true}
+{"type": "newperson", "id": "M4", "text": "name, or a short description such as man in the grey coat"} for somebody who acts or speaks in the passages and stands neither under PEOPLE nor under OTHER KNOWN PEOPLE. "id" is the passage in which they arrive. The program then writes their card. Do not record them as a fact instead
 {"type": "bond", "id": "B2", "text": "how this person stands with the other one, or empty to delete"} or, for a new one, {"type": "bond", "id": "C1", "to": "C2", "text": "..."}
 ${plan ? '{"type": "plan", "text": "the complete corrected plan with the same headings, everything that is still right word for word"}\n' : ''}{"type": "scene", "field": "place, date or time", "text": "..."}
 {"type": "summary", "text": "the complete new summary"}
@@ -2687,6 +2724,7 @@ function toFix(s, x, ref) {
   if (type === 'person') { const k = str(x.field).trim(); return !c || !['name', 'card', 'voice', 'goal', 'relationship'].includes(k) || k === 'name' && (!text || isUserName(s, text)) || c[k] === text ? null : { ...f, charId: c.id, field: k, old: c[k], text }; }
   if (type === 'bond') { const to = o.to || ref.get(str(x.to).trim().toUpperCase())?.c, now = c && bondWith(c, to); return !c || !to || to === c.id || !s.characters.some(y => y.id === to) || o.to && now !== o.old || !o.to && !text || now === text ? null : { ...f, charId: c.id, to, old: now, text }; }
   if (type === 'plan') { const old = s.director.plan; return !old.trim() || !text || text === old.trim() || PLAN_HEADS.some(y => old.includes(y) && !text.includes(y)) ? null : { ...f, old, text }; }
+  if (type === 'newperson') { const m = s.messages.find(y => y.id === o.m); return !m || m.role !== 'story' || m.aside || m.brk || !text || text.length > 60 || isUserName(s, text) || findChar(s, text) ? null : { ...f, old: '', msgId: m.id, text }; }
   if (type === 'present') { const v = x.value === true || str(x.value).toLowerCase() === 'true'; return !c || c.present === v ? null : { ...f, charId: c.id, old: c.present, value: v }; }
   if (type === 'scene') { const k = str(x.field).trim(); return !['place', 'date', 'time'].includes(k) || !text || s.scene[k] === text ? null : { ...f, field: k, old: s.scene[k], text }; }
   if (type === 'summary') return !text || !s.summary.text || text === s.summary.text ? null : { ...f, old: s.summary.text, text };
@@ -2703,6 +2741,11 @@ function applyFix(s, f) {
     else { const i = list_.findIndex(x => x.id === f.ref); if (i < 0 || list_[i].text !== f.old) return false; if (f.text) list_[i].text = f.text; else { f.was = copy(list_[i]); f.index = i; list_.splice(i, 1); } }
   } else if (f.type === 'person') { if (!c || c[f.field] !== f.old) return false; if (f.field === 'name') { f.aliases = arr(c.aliases); c.aliases = [...new Set([...f.aliases, c.name])].slice(-8); } c[f.field] = f.text; }
   else if (f.type === 'bond') { if (!c || bondWith(c, f.to) !== f.old) return false; putBond(c, f.to, f.text); }
+  else if (f.type === 'newperson') {
+    if (findChar(s, f.text) || !s.messages.some(m => m.id === f.msgId)) return false;
+    let g = s.suggestions.find(g => g.type === 'newchar' && g.status === 'open' && (sameText(g.text, f.text) || sameDescription(g.text, f.text))); f.own = !g;
+    if (!g) s.suggestions.push(g = { id: uid(), msgId: f.msgId, status: 'open', sure: false, type: 'newchar', text: f.text }); acceptSuggestion(s, g); f.ref = g.id;
+  }
   else if (f.type === 'plan') { if (s.director.plan !== f.old) return false; s.director.plan = f.text; }
   else if (f.type === 'present') { if (!c || c.present !== f.old) return false; c.present = f.value; }
   else if (f.type === 'scene') { if (s.scene[f.field] !== f.old) return false; s.scene[f.field] = f.text; }
@@ -2721,6 +2764,10 @@ function undoFix(s, f) {
     else { const e = list_.find(x => x.id === f.ref); if (!e || e.text !== f.text) return false; e.text = f.old; }
   } else if (f.type === 'person') { if (!c || c[f.field] !== f.text) return false; c[f.field] = f.old; if (f.field === 'name') { if (arr(f.aliases).length) c.aliases = f.aliases; else delete c.aliases; } }
   else if (f.type === 'bond') { if (!c || bondWith(c, f.to) !== f.text) return false; putBond(c, f.to, f.old); }
+  else if (f.type === 'newperson') {
+    const g = s.suggestions.find(g => g.id === f.ref); if (!g || g.status !== 'accepted') return false; undoSuggestion(s, g); if (s.characters.some(c => c.id === g.refId)) return false;      // edited by hand since
+    if (f.own) s.suggestions = s.suggestions.filter(x => x !== g); else { g.status = 'open'; delete g.refId; } f.ref = '';
+  }
   else if (f.type === 'plan') { if (s.director.plan !== f.text) return false; s.director.plan = f.old; }
   else if (f.type === 'present') { if (!c) return false; c.present = f.old; }
   else if (f.type === 'scene') { if (s.scene[f.field] !== f.text) return false; s.scene[f.field] = f.old; }
@@ -2733,7 +2780,7 @@ function undoFix(s, f) {
 function originOf(s, f) {
   const nr = id => s.messages.findIndex(m => m.id === id) + 1, at = id => nr(id) ? ' in #' + nr(id) : ' earlier';
   if (f.type === 'message') return '#' + nr(f.msgId);
-  const g = [...s.suggestions].reverse().find(g => g.status === 'accepted' && (f.type === 'person' ? g.type === 'bond' && g.charId === f.charId && g.field === f.field && g.text === f.old : f.type === 'bond' ? g.type === 'bond' && g.field === 'other' && g.charId === f.charId && g.to === f.to && g.text === f.old
+  const g = f.type !== 'newperson' && [...s.suggestions].reverse().find(g => g.status === 'accepted' && (f.type === 'person' ? g.type === 'bond' && g.charId === f.charId && g.field === f.field && g.text === f.old : f.type === 'bond' ? g.type === 'bond' && g.field === 'other' && g.charId === f.charId && g.to === f.to && g.text === f.old
     : f.type === 'scene' ? g.type === 'scene' && g.field === f.field : f.type === 'present' ? g.type === 'present' && g.charId === f.charId : f.ref && (g.refId === f.ref || g.type === 'tidy' && arr(g.entries).some(x => x.id === f.ref))));
   if (g) return ({ tidy: 'condensing', bond: 'relationship review', update: 'archivist update', life: 'off-screen life' }[g.type] || 'archivist') + at(g.msgId);
   if (f.type === 'scene' || f.type === 'present') { const m = s.messages.findLast(m => m.move); return m ? 'scene check' + at(m.id) : 'start'; }
@@ -2772,7 +2819,7 @@ async function runReview(s, n, note) {
     for (const f of fixes) if (f.type !== 'message') applyFix(s, f);      // passages are only changed after a yes
     s.review = readReview({ at: Date.now(), n: Math.min(n, s.messages.length), note, answer: str(v.answer).trim(), pattern: str(v.pattern).trim(), model: settings.steps.review.model, cost: cost.total, fixes: fixes.filter(f => f.status === 'done' || f.type === 'message') }); p.done();
   } catch (e) { p.fail(e); if (!isAbort(e)) showError(`The story could not be checked. ${e.message}.`, () => runReview(s, n, note)); background.delete('review'); save(s); renderAll(); return; }
-  background.delete('review'); save(s); renderAll(); if (s === story) { renderPane(); if (!editing && !setup && !$('#dlg').open) showReviewResult(s); else toast('The story check is finished.', 'Show', () => showReviewResult(s)); }
+  background.delete('review'); save(s); renderAll(); if (s.review?.fixes.some(f => f.type === 'newperson' && f.status === 'done')) fillCards(s); if (s === story) { renderPane(); if (!editing && !setup && !$('#dlg').open) showReviewResult(s); else toast('The story check is finished.', 'Show', () => showReviewResult(s)); }
 }
 /* ---------- taste ---------- */
 let tasteBusy = false;
@@ -3811,8 +3858,8 @@ function showReview() {
 }
 const money2 = n => n < 0.1 ? `${Math.max(1, Math.round(n * 100))} cent${Math.round(n * 100) > 1 ? 's' : ''}` : '$' + n.toFixed(2);
 function showReviewResult(s) {
-  const r = s.review; if (!r) return; const done = r.fixes.filter(f => f.status === 'done'), KIND = { knowledge: 'Memory', fact: 'Fact', person: 'Character', scene: 'Scene', present: 'Who is here', summary: 'Summary', power: 'Power', message: 'Passage', bond: 'Relationship', plan: 'Hidden plan' };
-  const act = (f, yes) => { if (run || background.size) return toast('One moment, the last reply is still being recorded.'); if (!(yes ? applyFix(s, f) : undoFix(s, f))) return toast('This place has been changed since, so nothing was done.'); save(s); renderAll(); renderPane(); showReviewResult(s); };
+  const r = s.review; if (!r) return; const done = r.fixes.filter(f => f.status === 'done'), KIND = { knowledge: 'Memory', fact: 'Fact', person: 'Character', scene: 'Scene', present: 'Who is here', summary: 'Summary', power: 'Power', message: 'Passage', bond: 'Relationship', plan: 'Hidden plan', newperson: 'New character' };
+  const act = (f, yes) => { if (run || background.size) return toast('One moment, the last reply is still being recorded.'); if (!(yes ? applyFix(s, f) : undoFix(s, f))) return toast('This place has been changed since, so nothing was done.'); save(s); renderAll(); renderPane(); showReviewResult(s); if (yes && f.type === 'newperson') fillCards(s); };
   const val = (f, x) => f.type === 'present' ? x ? 'here' : 'not here' : str(x) || '(nothing)', who = f => f.charId ? ', ' + shortName(nameOf(s, f.charId) || '?') + (f.type === 'bond' ? ' → ' + shortName(nameOf(s, f.to) || '?') : '') : '';
   const row = f => h('div', { class: 'box' }, h('b', { title: CODES[f.code] || '' }, KIND[f.type] + who(f) + (f.code ? ` · ${f.code}` : '')), h('p', {}, f.type === 'plan' ? 'Something in the hidden plan no longer fitted the story and was put right.' : f.what), h('details', {}, h('summary', {}, f.type === 'plan' ? 'Show what (spoiler)' : 'Before and after'), f.type === 'plan' && h('p', {}, f.what), h('p', { class: 'hint' }, 'Before: ' + val(f, f.type === 'message' ? f.find : f.type === 'power' ? f.old : f.old)), h('p', { class: 'hint' }, 'After: ' + (f.type === 'present' ? val(f, f.value) : f.type === 'power' && f.text === 'delete' || !f.text ? '(deleted)' : f.text))),
     h('div', { class: 'row' }, f.status === 'done' ? btn('Undo', () => act(f, false), 'plain') : btn(f.status === 'undone' ? 'Correct it after all' : 'Change this passage', () => act(f, true), f.status === 'open' ? 'primary' : 'plain')));
@@ -4179,7 +4226,7 @@ function testStory() {
 }
 const testIdle = async () => { for (let i = 0; i < 1500 && (run || background.size); i++) await new Promise(z => setTimeout(z, 200)); };
 async function testSay(text, cheat) { $('#input').value = text; if (cheat) showCheat(true, cheat); const n = story.messages.length; await send(); await testIdle(); if (story.messages.length < n + 2) throw new Error('no reply'); }
-const BUILD = 10;      // goes up when prompts change, so that results can be compared
+const BUILD = 11;      // goes up when prompts change, so that results can be compared
 const TEST_STEPS = [
   ['relationships', async () => { await workOutBonds(); }],
   ['power', async () => { const p = readPower({ idea: 'Whenever I seal a deal with a handshake, I get a part of what the other person can do. Nobody else knows.' }); story.user.powers.push(p); await workOutPower(story, p, () => save(), () => {}, (x, bad) => { if (bad) throw new Error(x); }); if (!p.rules.trim() && !story.user.powers[0].rules.trim()) throw new Error('no rules'); }],
