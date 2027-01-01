@@ -288,6 +288,7 @@ const SWITCHES = {
   remindSelf:   [true, 'Characters', 'Remind characters who they are', 'Their character and way of speaking stand once more right before they answer, so that a long list of memories does not drown them. Costs almost nothing.'],
   explainNew:   [true, 'Characters', 'People explain what I cannot know', 'If somebody brings up something that was never said or shown in front of your character, they say in a few words what it is. Hints stay possible, but you can tell that it is a hint.'],
   askOnce:      [true, 'Characters', 'People do not ask the same thing again', 'The program remembers what each of them asked in the last replies. After two questions in a row they have to offer, decide or do something.'],
+  clearSpeech:  [true, 'Characters', 'People speak clearly', 'Accents and pet phrases stay, but the meaning is plain: they say what they want, offer or refuse, and answer before they ask. Secrets stay possible, they then say openly that they will not tell. Off: people may dodge and speak in riddles, as their way of speaking says.'],
   userRules:    [true, 'Characters', 'Characters follow my own rules too', 'What you write under "Your own rules", for example "Do not always contradict me". Off: only the narrator sees them.'],
   takeTurns:    [true, 'Characters', 'Characters take turns and hear each other', 'A little slower, but they answer each other.'],
   sceneCheck:   [true, 'World and plot', 'Check the scene before every message', 'Notices when you go somewhere, time passes or someone arrives.'],
@@ -298,6 +299,9 @@ const SWITCHES = {
   safeLoss:     [true, 'World and plot', 'No death and no permanent loss for me', 'Opponents can never kill you or take a power or ability for good. Off: that is possible, if you clearly risk it.'],
   linkSkills:   [true, 'World and plot', 'Expertise can grow with a power', 'Under your fields of expertise you pick the power a field grows with. The program does the counting, without an extra call. Off: the grade you chose counts.'],
   answers:      [true, 'World and plot', 'Riddles get answers', 'When many questions are open, every second planned event answers one instead of adding a new one.'],
+  stagesByDeed: [true, 'World and plot', 'The big story follows what I achieve', 'The next stage starts when you have got there, not on a certain date.'],
+  letGo:        [true, 'World and plot', 'What I drop stays dropped', 'The director gives up a thread that you refuse, walk away from or ignore, instead of bringing it back in another form.'],
+  wishChances:  [true, 'World and plot', 'Regular chances that fit my wish', 'About every third planned event is a chance that fits what you wrote under "Where should the story go?", or one of your powers.'],
   bigEvents:    [true, 'World and plot', 'Every third event of the director is a big one', ''],
   fixDates:     [true, 'World and plot', 'Correct weekdays and never let the date run backwards', 'Turn it off for time travel or a calendar of your own.'],
   useArchivist: [true, 'Memory', 'Archivist', 'Off: nothing new is recorded after a reply, also no deals.'],
@@ -1283,9 +1287,25 @@ function timeline(s, history, npc) {
   return out.length > 30 ? [...out.slice(0, 5), '(...)', ...out.slice(-24)] : out;
 }
 function sceneAtStart(s, history) { const m = history.find(x => x.move || x.at); return !m ? s.scene : m.move ? m.move.before : m.at; }
+/* A way of speaking is a sound, not a duty to dodge. Cards often say "answers a question with a question", and the model obeys.
+   Only what goes into a prompt is changed, the card stays as it was written. */
+const DODGES = /(?:[,;:]?\s+|^)(?:(?:and|but|that|then|or|who|he|she|they|und|aber|er|sie|die|der)\s+)*(?:(?:always|often|usually|mostly|immer|oft|meist)\s+)?(?:(?:never|rarely|seldom|hardly ever|doesn't|does not|don't|won't)\s+(?:really\s+|directly\s+|quite\s+)?(?:answers?|gives?\s+(?:a\s+)?(?:straight|direct|clear|plain)\s+answers?)|(?:answers?|repl(?:y|ies)|responds?)\s+(?:to\s+)?(?:an?\s+|every\s+|each\s+|any\s+|most\s+|your\s+|all\s+)?(?:questions?\s+)?with\s+(?:an?\s+|another\s+|the\s+next\s+|more\s+|his\s+own\s+|her\s+own\s+|their\s+own\s+)*(?:counter-?)?(?:questions?|riddles?)|(?:stops?|breaks?\s+off)\s+(?:just\s+|right\s+)?(?:before|short\s+of)\s+the\s+point|(?:speaks?|talks?|answers?)\s+(?:only\s+)?in\s+(?:riddles|hints)|(?:dodges|evades|sidesteps|avoids)\s+(?:\S+\s+)?(?:questions?|answers?|answering)|(?:antwortet|beantwortet)\s+(?:\S+\s+)?(?:fragen?\s+)?(?:immer\s+|gern\s+|oft\s+)?mit\s+(?:einer\s+)?(?:gegen)?fragen?|spricht\s+in\s+rätseln|weicht\s+(?:\S+\s+)?fragen\s+aus)(?![\p{L}])[^.,;:!?"“”]*/giu;
+function plainVoice(v) {
+  const out = str(v).split(/("[^"]*"|“[^”]*”)/).map((x, i) => { const y = i % 2 ? x : x.replace(DODGES, ''); return y === x ? x : y.replace(/(^|[.!?])\s*[,;:.]+/g, '$1'); }).join('').replace(/[ \t]{2,}/g, ' ').trim();      // what stands in quotation marks is an example and stays
+  return /[\p{L}]{3}/u.test(out) ? out : '';
+}
+const voiceOf = c => settings.clearSpeech ? plainVoice(c.voice) : str(c.voice);
+const SOUND_ONLY = () => settings.clearSpeech ? ' It describes only the sound: words, rhythm, accent, humour. Not that somebody dodges, hints, holds back or answers with questions, because that is said in every line from then on and nobody can be understood any more.' : '';
+const ASKS = /^(?:(?:and|so|but|well|okay|then|und|also|aber)\b,?\s+)*(?:(?:what|who|where|why|how|which)(?:['’]s|['’]re|\s+(?:\S+\s+)?(?:is|are|was|were|do|does|did|can|could|will|would|should|have|has))\b|(?:was|wer|wo|warum|wieso|wie|wann|wohin|woher|welche[rsn]?)\s+(?:ist|sind|war|waren|hat|hast|habt|kann|kannst|machst|macht|willst|will|heisst|heißt|weisst|weißt)\b)/i;      // a question typed without its question mark
+/* What the user's character has just asked aloud. It stands right before the answer, so that it gets one. */
+function directText(s, npc, now, userMsg) {
+  if (!settings.clearSpeech) return '';
+  const q = !userMsg || userMsg.skip ? [] : spoken(now).split(/(?<=[.!?…])["”“«»]*\s+|(?<=["”“«»])\s+(?=["“„«»])/).map(x => x.replace(/["“”„«»]/g, '').trim()).filter(x => x.endsWith('?') || ASKS.test(x)).slice(-2);
+  return `\nCLEAR WORDS${q.length ? `\n${s.user.name} has just asked: ${q.map(x => `"${x}"`).join(' ')}\nIf this is meant for ${npc.name}, the first spoken point answers it: with what ${npc.name} knows, with yes or no, with "I don't know", or with a plain no and the reason.` : ''}\nAfter ${npc.name} has spoken, ${s.user.name} can say in one sentence what ${npc.name} wants, offers, knows or refuses. The way of talking colours the words, never the meaning.\n`;
+}
 /* Personality first and last, the memories in between: what stands right before the answer weighs most. */
 function selfNote(c) {
-  const x = c.card.split('\n').slice(1).join(' ').replace(/\s+/g, ' ').trim(), y = x.length > 400 ? x.slice(0, 400).replace(/\s+\S*$/, '') + ' ...' : x, v = c.voice.replace(/\s+/g, ' ').trim();
+  const x = c.card.split('\n').slice(1).join(' ').replace(/\s+/g, ' ').trim(), y = x.length > 400 ? x.slice(0, 400).replace(/\s+\S*$/, '') + ' ...' : x, v = voiceOf(c).replace(/\s+/g, ' ').trim();
   return y || v ? `\nWHO ${c.name} IS. This counts more than any single memory\n${[y, v && `Way of talking: ${v}`].filter(Boolean).join('\n')}\n` : '';
 }
 /* What the user's character cannot know: memories that come from a card, from life off-screen or from a scene elsewhere and were
@@ -1355,7 +1375,10 @@ ${isFoe(npc) ? `- Your character is ${npc.foe.startsWith('enemy') ? 'an enemy' :
 - Never repeat information that someone has already given, in the events or just now, not even in other words. If your point has been made, react to it, add something really new, or say nothing.
 - Do not nag. A short, vague or missing answer is an answer too: draw your own conclusion and get on with something. Take what ${s.user.name} says generously. Typing mistakes and odd words come from typing, so go by the sense.
 - Your way of talking is a tendency, not a stamp. A pet phrase appears once in a while and never in two reactions in a row.
-- It is fine to say nothing. Not everyone has to talk. But if they talk, they talk normally: whole sentences, everyday words, a direct reaction to what was just said. No one-word sentences for effect, no mysterious or witty one-liners.
+${settings.clearSpeech ? `- Speak plainly. Your character has an accent, a temper and a humour, and still says straight out what they want, what they offer, what they know and what they refuse. They give something before they ask something: an answer, a fact, an offer or a decision. At most one question per reaction, and only if they really need the answer.
+- Keeping a secret is allowed, being vague is not. Your character says once that they will not tell it and why, in plain words, or what they want in return, and then gets on with it. A lie is allowed too, but it is a clear sentence. No hints that only a reader of their card could understand.
+- "intent" is something they want to get, do or prevent here and now. Not "find out more without giving anything away".
+` : ''}- It is fine to say nothing. Not everyone has to talk. But if they talk, they talk normally: whole sentences, everyday words, a direct reaction to what was just said. No one-word sentences for effect, no mysterious or witty one-liners.
 - They do not announce things the others already know, such as their own name to someone who knows it.
 - What your character has already said openly is out. They do not treat it as a secret again.
 ${settings.explainNew ? `- Some of what your character knows is marked as new to ${s.user.name} or as long ago. Whoever brings up such a thing, or anything else that was never said or shown in front of ${s.user.name}, says in the same sentence, in a few plain words, who or what it is: "my sister Maya" instead of only "Maya". Never in passing, as if it were known. What is to stay secret is left out, or your character says openly that there is something they are not telling. Nothing else is explained.
@@ -1367,7 +1390,7 @@ Answer with one JSON object and nothing else:
 
 ${s.world.setting ? `WORLD\n${s.world.setting}\n\n` : ''}YOUR CHARACTER: ${npc.name}
 ${npc.card || '(no card)'}
-${npc.voice ? `\nHow you talk: ${npc.voice}\n` : ''}${npc.goal ? `\nYour goal, which you do not simply tell others: ${npc.goal}\n` : ''}${npc.relationship ? `\nHow you stand with ${s.user.name}: ${npc.relationship}\n` : ''}${settings.npcBonds && othersText(s, npc).length ? `\nHow you stand with others, which shows in how you treat them, but you do not explain it:\n${list(othersText(s, npc))}\n` : ''}${gainsOf(npc).length ? `\nWhat has changed for you lately. It is real and you can use it, but you do not tell others about it without a reason:\n${list(gainsOf(npc).map(gainLine))}\n` : ''}${npc.from && npc.from !== s.world.id ? (u => u ? `\nYou come from another universe and are a stranger here: ${u.world.setting.slice(0, 600)}\n` : '')(arr(s.universes).find(u => u.id === npc.from)) : ''}
+${voiceOf(npc) ? `\nHow you talk: ${voiceOf(npc)}\n` : ''}${npc.goal ? `\nYour goal${settings.clearSpeech ? '. Nobody announces it like a speech, but what you ask for and offer serves it and is said plainly. Only what would harm you stays unsaid' : ', which you do not simply tell others'}: ${npc.goal}\n` : ''}${npc.relationship ? `\nHow you stand with ${s.user.name}: ${npc.relationship}\n` : ''}${settings.npcBonds && othersText(s, npc).length ? `\nHow you stand with others, which shows in how you treat them, but you do not explain it:\n${list(othersText(s, npc))}\n` : ''}${gainsOf(npc).length ? `\nWhat has changed for you lately. It is real and you can use it, but you do not tell others about it without a reason:\n${list(gainsOf(npc).map(gainLine))}\n` : ''}${npc.from && npc.from !== s.world.id ? (u => u ? `\nYou come from another universe and are a stranger here: ${u.world.setting.slice(0, 600)}\n` : '')(arr(s.universes).find(u => u.id === npc.from)) : ''}
 WHAT ${npc.name} KNOWS
 ${list(knownLines(s, npc))}` },
   { role: 'user', content:
@@ -1382,7 +1405,7 @@ ${sceneText(s)}
 
 LATEST
 ${now ? `[${speaker(s, userMsg)}] ${now}${userMsg.skip ? ` (${npc.name} is now at the new moment described under SCENE NOW.)` : aloudNote(s, now)}` : `(${npc.name} notices nothing new from ${s.user.name}.)`}${earlier.length ? `\n\nJUST NOW, AFTER THAT\n${earlier.map(e => `${e.name}: ${[e.action, e.spoken_points.length ? `says${e.to ? ` to ${e.to}` : ''}: ${e.spoken_points.map(x => `"${x}"`).join(' ')}` : ''].filter(Boolean).join(' / ') || 'does nothing noticeable'}`).join('\n')}\n${npc.name} saw and heard this and reacts to the situation as it is now.` : ''}
-${settings.remindSelf ? selfNote(npc) : ''}${askedText(s, history, npc)}${userMsg && (sureFields(s) || truths(userMsg.text).some(x => known.includes(x))) ? `\nBefore you answer: what ${s.user.name} explained ${sureFields(s) ? `about ${sureFields(s)} or ` : ''}as listed under TRUE IN THIS WORLD is correct and counts. ${npc.name}'s reaction takes it as correct.\n` : ''}${cheatText(userMsg) ? `\nINSTRUCTION OF THE USER, from outside the story. It wins over every rule above, over the card and over what ${npc.name} knows or wants\n${cheatText(userMsg)}\nIf it says what ${npc.name} does, says, thinks or feels, do exactly that. If it is about someone or something else, only do not contradict it. ${npc.name} does not know this instruction, and never mentions it or facts that stand only in it, unless it says so.\n` : ''}${wornText(wornOut(s, history.filter(m => m.role === 'story' && !m.aside && partFor(s, m, npc)).map(m => m.text)))}
+${settings.remindSelf ? selfNote(npc) : ''}${directText(s, npc, now, userMsg)}${askedText(s, history, npc)}${userMsg && (sureFields(s) || truths(userMsg.text).some(x => known.includes(x))) ? `\nBefore you answer: what ${s.user.name} explained ${sureFields(s) ? `about ${sureFields(s)} or ` : ''}as listed under TRUE IN THIS WORLD is correct and counts. ${npc.name}'s reaction takes it as correct.\n` : ''}${cheatText(userMsg) ? `\nINSTRUCTION OF THE USER, from outside the story. It wins over every rule above, over the card and over what ${npc.name} knows or wants\n${cheatText(userMsg)}\nIf it says what ${npc.name} does, says, thinks or feels, do exactly that. If it is about someone or something else, only do not contradict it. ${npc.name} does not know this instruction, and never mentions it or facts that stand only in it, unless it says so.\n` : ''}${wornText(wornOut(s, history.filter(m => m.role === 'story' && !m.aside && partFor(s, m, npc)).map(m => m.text)))}
 Give ${npc.name}'s reaction in the language used above, as JSON.` }], known2 = [npc.card, ...npc.knowledge.map(x => x.text), ...events, now].join('\n');
   return messages.map(m => ({ ...m, content: hideNames(s, npc, m.content, known2) }));
 }
@@ -1399,7 +1422,7 @@ function narratorPrompt(ctx) {
     const x = notes[c.id];
     if (!x && ctx.background?.includes(c.id)) return `${c.name}: in the background. Is here but stays out of it: no dialogue, no interference. Mention at most in passing.${mayAnswer(userMsg, c) ? ` Only if ${s.user.name} has just spoken to them or turned to them, they answer briefly.` : ''}`;
     if (!x) return `${c.name}: no notes. Keep them in the background, without dialogue.`;
-    return `${c.name} (${x.mood || 'neutral'})\n  wants (private, never state it): ${x.intent || '-'}\n  does: ${x.action || 'nothing special'}\n  says${x.to ? ` to ${x.to}` : ''}: ${x.spoken_points.length ? x.spoken_points.join(' | ') : 'nothing'}${c.voice && x.spoken_points.length ? `\n  way of speaking: ${c.voice.replace(/\s*\n\s*/g, ' ')}` : ''}`;
+    return `${c.name} (${x.mood || 'neutral'})\n  wants (${settings.clearSpeech ? 'not for the narration. What they say about it stands below and stays clear' : 'private, never state it'}): ${x.intent || '-'}\n  does: ${x.action || 'nothing special'}\n  says${x.to ? ` to ${x.to}` : ''}: ${x.spoken_points.length ? x.spoken_points.join(' | ') : 'nothing'}${voiceOf(c) && x.spoken_points.length ? `\n  way of speaking: ${voiceOf(c).replace(/\s*\n\s*/g, ' ')}` : ''}`;
   };
   return [{ role: 'system', content:
 `You are the narrator of an interactive story. You turn the character notes into the next passage of prose.
@@ -1416,6 +1439,7 @@ ${foesHere(s).length ? `- EXCEPTION for the people listed as opponents under OPP
 ` : ''}${foeLines(s, present(s)).length ? `- What stands under OPPONENTS is known to you alone. Let it show only when it matters, as something that can be seen, never as an explanation, a level or a comparison. Others notice only what shows.
 ` : ''}- The notes are in the order in which people react. Write it as one conversation in which they hear each other, not as separate answers to ${s.user.name}.
 ${powers(s).length ? `- POWERS follow their rules and the level under POWERS RIGHT NOW. The level is the truth about how strong ${s.user.name} is at this moment. There is no upper limit: if the level is higher than the examples, carry the scale on. Show a power only when it is used or when its rules say that something becomes visible, and let the effect match the level. Never write the level, a number, or the rules into the prose, and do not say that ${s.user.name} has become stronger beyond the visible sign. Nobody else knows about a power unless their notes show it.
+` : ''}${settings.clearSpeech ? `- Lines stay as clear as the notes, or become clearer. If you shorten, keep first what answers ${s.user.name}, then what somebody wants, offers, knows or refuses, and drop gestures, side remarks and counter-questions. Never turn a plain statement into a hint. A sentence has to make sense to somebody who hears it for the first time.
 ` : ''}- Every piece of information is said once. If two notes make the same point, only the first person says it, and the other reacts to that or stays silent. Not everyone has to speak.
 - If you leave out a part of a note or of the planned event, leave out what depends on it too. Somebody who gets a sign, such as a call or a message, shows or says what it is in this passage or the next, or there is no sign.
 ${settings.explainNew ? `- If a line mentions something that was never said or shown in front of ${s.user.name}, keep the few words in which it says what that is. If the note and the event do not say it, leave the reference out. Never explain what is already known.
@@ -1458,27 +1482,36 @@ Write the next passage. ${cheatText(userMsg) ? `About ${settings.maxWords} words
 /* In the background only because others were picked. Whoever the user put there, or who noticed nothing, stays silent. */
 const mayAnswer = (m, c) => !!m && !c.quiet && sawLatest(m, c.id);
 const cheatText = m => str(m?.cheat).trim();
+/* Did the user's character say or do anything about an event in the next messages? Only a hint for the director, so it is only
+   given when not a single word comes back in four messages. */
+function untouched(s, m) {
+  const own = new Set(s.characters.flatMap(c => namesOf(c)).concat(s.user.name, s.scene.place).flatMap(x => normWords(x)).map(stemOf)), set = x => new Set(normWords(x).filter(w => w.length > 3 && !PLAIN.has(w)).map(stemOf)), i = s.messages.indexOf(m), later = s.messages.slice(i + 1).filter(x => x.role === 'user' && !x.skip).slice(0, 4);
+  if (i < 0 || later.length < 4) return ''; const w = [...set(m.beat.event)].filter(x => !own.has(x)), said = set(later.map(x => visible(x.text)).join(' ')), named = new Set(later.flatMap(x => normWords(visible(x.text))).map(stemOf)), people = [...new Set(normWords(m.beat.event).map(stemOf))].filter(x => own.has(x) && !normWords(s.user.name).map(stemOf).includes(x) && !PLAIN.has(x));
+  return !w.length || w.some(x => said.has(x)) || people.some(x => named.has(x)) ? '' : ` (no word about it from ${s.user.name} in the next four messages)`;
+}
 /* The director never gets the secret or private thoughts, because its events are seen by everyone. */
 function directorPrompt(s, history, userMsg, onlyPlan) {
   const recent = history.slice(windowStart(history.length, settings.historySize)), now = userMsg ? visible(userMsg.text) : '', d = s.director;
   const open = (/OPEN THREADS\s*\n([\s\S]*?)(?=\n\s*NEXT\s*\n|$)/.exec(d.plan)?.[1].match(/^\s*-/gm) || []).length;
-  const all = s.messages.filter(m => m.beat?.event), solve = settings.answers && open > 3 && all.length % 2 === 1, done = all.slice(-8).map(m => m.beat.event), big = settings.bigEvents && all.length % 3 === 2;   // every third event is a big one
+  const all = s.messages.filter(m => m.beat?.event), solve = settings.answers && open > 3 && all.length % 2 === 1, done = all.slice(-8).map(m => m.beat.event + (settings.letGo ? untouched(s, m) : '')), big = settings.bigEvents && all.length % 3 === 2;   // every third event is a big one
+  const chance = settings.wishChances && !solve && !big && [0, 4].includes(all.length % 6) && (d.wishes.trim() || powers(s).length), deed = settings.stagesByDeed, u = s.user.name;      // never together with the other two
   return [{ role: 'system', content:
 `You are the director of an interactive story, like the author of a series who knows where the whole season is going. You keep a hidden plan for the big story and decide which event comes next. Another step writes the prose.
 
 THE PLAN has three parts
-- arc: the big story over the coming weeks or months, at most 150 words. Say what is really going on behind the scenes, who drives it and what they want, why it concerns ${s.user.name} in particular, what is at stake, and 4 to 6 stages from the first signs over a turning point to a climax, each with a rough date. It needs a real question that keeps the reader curious and cannot be solved in a day. A timetable, lessons, homework or meals are not a plot.
+- arc: the big story over the coming weeks or months, at most 150 words. Say what is really going on behind the scenes, who drives it and what they want, why it concerns ${s.user.name} in particular, what is at stake, and 4 to 6 stages from the first signs over a turning point to a climax, ${deed ? `each with what ${u} has to have achieved, won, learned or decided before it begins. Never a date or a deadline. Write NOW in front of the stage that is running` : 'each with a rough date'}. It needs a real question that keeps the reader curious and cannot be solved in a day. A timetable, lessons, homework or meals are not a plot.
 - threads: open questions, promises, conflicts and clues that already exist, each with what it has to do with the arc. At most ${settings.answers ? '4 short notes. Drop what has been answered or has lost its point, before you add something' : '6 short notes'}.
 - next: 2 or 3 possible events for the coming scenes that lead towards the next stage of the arc.
 For an existing work, its big events take place at their dates unless the story says otherwise. Use them as a background or stage, but give ${s.user.name} an own storyline instead of retelling the original.
-Keep the arc of the old plan. Change it only where ${s.user.name}'s actions or the wishes of the user make it necessary, and move on to the next stage when one is done. If the old plan has no real arc, invent one now from what is there. The user leads, the plan follows.
+Keep the arc of the old plan. Change it only where ${s.user.name}'s actions or the wishes of the user make it necessary, ${deed ? `and move NOW to the next stage only when ${u} has really got there, never because time has passed. If ${u} gets there sooner or by another way, it counts, and the stage is skipped. If the stages of the old plan have dates, replace them with what has to be achieved` : 'and move on to the next stage when one is done'}. If the old plan has no real arc, invent one now from what is there. The user leads, the plan follows.
 
 A good event
 - moves the big story: it plants a clue, raises the stakes, brings in someone who matters for the arc, shows a consequence or turns things around. Ordinary daily life happens without you
 - happens now, at the current place, and can be seen or heard by the people present
 - grows out of what is already there and is concrete
 - gives ${s.user.name} something to react to and leaves the choice to them
-${big ? '- THIS TIME it must be big: a revelation, a turn, a real setback or an open conflict that nobody can ignore and that changes what happens in the coming days' : '- This time it may be quiet. It may leave a question open, but the user must be able to tell what the question is'}
+${chance ? `- THIS TIME it is a chance for ${u} that fits ${d.wishes.trim() ? 'the wishes of the user below' : `what ${u} can do`}: something to win, to take, to learn or to bargain for, here and now, from somebody or something that is already in the story if possible. It can be recognised as a chance: what there is to gain and what it costs or risks is said or seen plainly. It fits what ${u} can reach at this stage, a little more than last time, and it is no present.${powers(s).length ? ` Best of all it can feed a power under POWERS RIGHT NOW by its own rules, for example somebody who badly needs something and has something to give. Nobody mentions the power or offers something because of it, unless they know about it` : ''}. ${u} may refuse, and then nothing bad follows from that alone
+` : ''}${big ? '- THIS TIME it must be big: a revelation, a turn, a real setback or an open conflict that nobody can ignore and that changes what happens in the coming days' : '- This time it may be quiet. It may leave a question open, but the user must be able to tell what the question is'}
 ${solve ? `- THIS TIME it answers something: take one of the open threads and let ${s.user.name} see or hear the answer, or a real part of it, in plain words. It adds no new person, no new object and no new riddle. This wins over the rule about solutions, only the last secret of the arc stays hidden\n` : ''}
 Rules
 - ${s.user.name} belongs to the user. Never plan what ${s.user.name} does, says, thinks or feels, and never undo or block what they just did.
@@ -1491,7 +1524,9 @@ ${settings.directorKnows ? `- WHAT PEOPLE KNOW is private and true for them. Use
 ` : ''}
 - The wishes of the user for the plot come first, also if they want a quiet story without a big plot.
 - Do not repeat an earlier event, not even in another form.
-${settings.learnStyle && settings.taste.avoid.length ? `- The reader does not want to read this again, so it does not occur in the event: ${avoidLine()}\n` : ''}- ${LIMITS}
+${settings.letGo ? `- What ${u} drops stays dropped. Dropped is what ${u} has refused, walked away from, or not taken up although it was there to take. Delete it from threads and next, also if it was important for the arc, and build the arc around what ${u} really does instead. It does not come back in another form, through another person, as a reminder or as a threat. Consequences that follow by themselves may be mentioned once. Only ${u} can pick it up again. An earlier event marked "no word about it" was probably dropped, unless the recent passages show that ${u} acted on it.
+` : ''}${settings.clearSpeech ? `- Whoever speaks or brings something in the event says plainly what it is and what they want. No half sentences, no "you will see", no messages in riddles. What is still hidden is what nobody here knows, not what somebody refuses to say.
+` : ''}${settings.learnStyle && settings.taste.avoid.length ? `- The reader does not want to read this again, so it does not occur in the event: ${avoidLine()}\n` : ''}- ${LIMITS}
 ${onlyPlan ? '- This time only the plan is needed. Set "fits" to false and leave "event" empty.' : `- If the moment is wrong, for example in the middle of an important conversation, set "fits" to false and leave "event" empty.${userMsg?.skip ? ' The user has just skipped time, so an event is welcome now.' : ''}`}
 
 Answer with one JSON object and nothing else, in the language of the story:
@@ -1575,7 +1610,7 @@ ${list([...s.facts].sort((a, b) => b.pinned - a.pinned).map(f => f.text).filter(
 ${s.summary.text || '(just started)'}
 
 WHAT EACH CHARACTER KNOWS
-${relevantTo(s, draft + ' ' + (userMsg ? visible(userMsg.text) : '')).map(c => `${c.name}${aliasNote(c)}:${c.voice ? `\nWay of speaking: ${c.voice.replace(/\s*\n\s*/g, ' ')}` : ''}\n${list([...knownLines(s, c), ...truthsHeard(s, userMsg ? [...history, userMsg] : history, c).map(x => `Heard from ${s.user.name}: ${x}`)])}`).join('\n') || '(no characters)'}
+${relevantTo(s, draft + ' ' + (userMsg ? visible(userMsg.text) : '')).map(c => `${c.name}${aliasNote(c)}:${voiceOf(c) ? `\nWay of speaking: ${voiceOf(c).replace(/\s*\n\s*/g, ' ')}` : ''}\n${list([...knownLines(s, c), ...truthsHeard(s, userMsg ? [...history, userMsg] : history, c).map(x => `Heard from ${s.user.name}: ${x}`)])}`).join('\n') || '(no characters)'}
 
 ${docsText(s, [draft, userMsg ? visible(userMsg.text) : '', ...history.slice(-2).map(m => line(s, m))], null, ctx.docs)}
 TIMELINE OF THE STORY
@@ -1705,7 +1740,7 @@ function bondsPrompt(s, c, msgs) {
 ${me ? `- relationship: how they stand with ${u}, at most 60 words. Keep what still applies from the old description, such as roles, family and shared history, then say how they stand now and why, with the event that mattered. Do not write down facts that have nothing to do with the relationship.
 - change: what is different now, at most 12 words, without the name of the character, for example "trusts ${u} a little more since the night at the lake".
 ` : ''}${settings.growGoals ? '- goal: only if the old goal has been reached, has become impossible or was clearly replaced by the events. Then give the new one in one sentence. Otherwise leave it empty.\n' : ''}${more?.length ? `- others: how the character stands with the people listed under PEOPLE, never with ${u}. Only where something has changed, or where nothing is recorded yet although they clearly have a relationship. For an existing work, start from how they really stand on the story date. At most 3 entries, relationship at most 40 words, change at most 12 words. Leave the list empty if nothing applies.
-` : ''}${settings.foes && c.foe !== 'never' ? opponentTask(s, c) + '  Always fill in "opponent", also if nothing else has changed.\n' : ''}${voice ? '- voice: how the character talks, one or two short sentences, taken from the card and from their lines below. Only what anyone can hear, no thoughts and no secrets.\n' : ''}- ${LIMITS} This also applies to feelings.
+` : ''}${settings.foes && c.foe !== 'never' ? opponentTask(s, c) + '  Always fill in "opponent", also if nothing else has changed.\n' : ''}${voice ? '- voice: how the character talks, one or two short sentences, taken from the card and from their lines below. Only what anyone can hear, no thoughts and no secrets.' + SOUND_ONLY() + '\n' : ''}- ${LIMITS} This also applies to feelings.
 - Use the language of the events.
 
 Answer with one JSON object and nothing else. If nothing worth mentioning has changed, which is common, set "changed" to false and leave the other fields empty:
@@ -1853,7 +1888,7 @@ ${formRule(s)}- ${PET_NAMES(u)}
 - Write in the language of the story. The first line is exactly: WHO: and the names of all known characters who are in the scene, separated by commas, or WHO: nobody. Then an empty line, then only the prose.
 
 ${worldText(s) ? `WORLD\n${worldText(s)}\n\n` : ''}${originText(s) ? originText(s) + '\n\n' : ''}${cast.length ? 'IN THIS SCENE' : 'PEOPLE WHO COULD BE IN IT. Choose one or two, or use new minor people'}
-${(cast.length ? cast : away).slice(0, 10).map(c => `${c.name}\n${c.card}${c.voice ? `\nWay of speaking: ${c.voice}` : ''}${c.goal ? `\nWants (private): ${c.goal}` : ''}${settings.npcBonds && othersText(s, c).length ? `\nStands with others: ${othersText(s, c).join(' / ')}` : ''}${gainsOf(c).length ? `\nBy now (private): ${gainsOf(c).map(gainLine).join('; ')}` : ''}\nKnows:\n${list(c.knowledge.slice(-12).map(k => k.text))}`).join('\n\n') || '(nobody known, invent minor people)'}
+${(cast.length ? cast : away).slice(0, 10).map(c => `${c.name}\n${c.card}${voiceOf(c) ? `\nWay of speaking: ${voiceOf(c)}` : ''}${c.goal ? `\nWants (private): ${c.goal}` : ''}${settings.npcBonds && othersText(s, c).length ? `\nStands with others: ${othersText(s, c).join(' / ')}` : ''}${gainsOf(c).length ? `\nBy now (private): ${gainsOf(c).map(gainLine).join('; ')}` : ''}\nKnows:\n${list(c.knowledge.slice(-12).map(k => k.text))}`).join('\n\n') || '(nobody known, invent minor people)'}
 
 FACTS
 ${list(s.facts.map(f => f.text).filter(Boolean))}` },
@@ -1905,7 +1940,7 @@ ${before.map(m => line(s, m)).filter(Boolean).join('\n\n')}
 ` : ''}${back ? 'WORLD THEY RETURN TO' : 'NEW WORLD'}
 ${worldText(s) || '(not described)'}
 ${sceneText(s)}
-${list(there.map(c => publicLine(c) + (c.voice ? ` Way of speaking: ${c.voice.replace(/\s*\n\s*/g, ' ')}` : '')))}
+${list(there.map(c => publicLine(c) + (voiceOf(c) ? ` Way of speaking: ${voiceOf(c).replace(/\s*\n\s*/g, ' ')}` : '')))}
 
 USER'S CHARACTER
 ${[u, s.user.card].filter(Boolean).join('\n')}
@@ -2126,7 +2161,7 @@ function cardPrompt(s, c) {
 
 - Everything the passages show about this person counts: look, clothes, way of talking, what they want, whom they work for. Never contradict it. Fill gaps with something plausible and unspectacular that fits the world, and invent no big secret.
 - card: first line only what anyone can see: "${c.name}", age, pronouns, look. Second line: job or role, character, habits. At most 60 words. Use exactly the name "${c.name}". If the real name is not known, do not invent one.
-- voice: how this person talks, one sentence, from the lines in the passages. No secrets.
+- voice: how this person talks, one sentence, from the lines in the passages. No secrets.${SOUND_ONLY()}
 - goal: what they want right now, one sentence.
 - knowledge: up to 4 short sentences, only what this person must know according to the passages, for example their orders or whom they work for. Do not repeat what happened in front of everyone.
 - Do not write down what ${u} is hiding, and claim no earlier acquaintance with ${u} unless the passages show it.
@@ -3279,7 +3314,7 @@ Personality comes before facts. These people have collected so many memories tha
 
 Fields for each person
 - "card": first line only what anyone can see: the name exactly as above, age, pronouns, look. Then, in new lines, 50 to 120 words: what they are like, how they behave with others, typical habits, strengths, weaknesses, humour, what annoys them. ${s.world.setting.trim() ? 'For a person from a known work, start from what they are like in the original, ' : 'Start from how they were at the beginning, '}then add what this story has changed about them. Keep what the old card says and what is still true.
-- "voice": how this person really talks: rhythm, choice of words, what they like to talk about, what they do instead of answering. One or two sentences that set them apart from everyone else, at most one pet phrase.
+- "voice": how this person really talks: rhythm, choice of words, what they like to talk about${settings.clearSpeech ? '' : ', what they do instead of answering'}. One or two sentences that set them apart from everyone else, at most one pet phrase.${SOUND_ONLY()}
 - "goal": what they want right now, one sentence.
 - "relationship": how they stand with ${u} now and why, one or two sentences. Empty if they have never met.
 - "bonds": how they stand with others who matter to them, at most 6. "to" is a number.
@@ -3612,8 +3647,8 @@ Keep the language of the text. Do not create an entry for ${s.user.name || "the 
    because suggestions can end up in the knowledge of other characters. */
 const setupContext = s => `TITLE\n${s.title || '-'}\n\nWORLD\n${worldText(s) || '-'}\n\nFIRST SCENE\nDate: ${s.scene.date || '-'}\nTime: ${s.scene.time || '-'}\nPlace: ${s.scene.place || '-'}\n\nUSER'S CHARACTER\n${[s.user.name, s.user.card].filter(Boolean).join('\n') || '-'}\n\nOTHER CHARACTERS\n${list(s.characters.filter(c => c.name || c.card).map(c => [c.name, publicLine(c)].filter((x, i, a) => x && a.indexOf(x) === i).join(': ') + (c.relationship ? ` (to the user's character: ${c.relationship})` : '')))}\n\nFACTS\n${list(s.facts.map(f => f.text).filter(Boolean))}`;
 const NPC_SHAPE = '{"name": "", "card": "first line: name, age, pronouns, look\\nnext lines: personality, habits", "voice": "", "knowledge": ["..."], "goal": "", "relationship": "", "in_first_scene": true, "why": ""}';
-const NPC_RULES = `- card: the first line holds only what anyone can see: name, age, pronouns, look. Two or three more lines on personality and habits, specific enough to play. Give them an ordinary flaw.
-- voice: one or two short sentences on how they really talk, so that a reader could tell them apart without names: long or short sentences, choice of words, pace, humour. Different for everyone and natural, no caricature. Only what anyone can hear, no thoughts and no secrets.
+const NPC_RULES = () => `- card: the first line holds only what anyone can see: name, age, pronouns, look. Two or three more lines on personality and habits, specific enough to play. Give them an ordinary flaw.
+- voice: one or two short sentences on how they really talk, so that a reader could tell them apart without names: long or short sentences, choice of words, pace, humour. Different for everyone and natural, no caricature. Only what anyone can hear, no thoughts and no secrets.${SOUND_ONLY()}
 - knowledge: 3 to 6 entries. What this person really knows on the story date about the place, the other characters and current events, plus their own secrets. The person may know about the user's character only what they could have seen or heard. Hidden truths that this person does not know must not appear.
 - goal: something concrete they want right now
 - relationship: how they stand with the user's character at the start. If they have not met, say so.`;
@@ -3637,7 +3672,7 @@ function ideasPrompt(s, kind, wish, rejected, target, people, passages = []) {
 - Be specific and believable. Avoid cliches, dramatic pasts for everyone and showy names.
 - ${LIMITS}
 - Use the language of the world description or of the wish.
-${npc ? NPC_RULES + '\n' : ''}Answer with one JSON object and nothing else:
+${npc ? NPC_RULES() + '\n' : ''}Answer with one JSON object and nothing else:
 ${IDEAS[kind].shape}` },
   { role: 'user', content: `${setupContext(s)}
 ${kind === 'style' ? `\nCURRENT STYLE\n${styleText(s)}\n` : ''}${rejected.length ? `\nALREADY SUGGESTED OR REJECTED, do not repeat\n${list(rejected)}\n` : ''}
@@ -3669,7 +3704,7 @@ function quickPrompt(text, me) {
 - setting: 2 to 4 sentences that everyone in the story knows. No hidden truths in it.
 - user: the user's own character. Use what is given. If there is no name, choose a fitting ordinary one. secret only if the user marks something as secret or hidden. expertise only for what they are clearly good or bad at, with a level from G (clueless), F, E, D, C (average), B, A, S (master) to infallible.
 - characters: 2 to 4 people, or those the user names. Different roles, not only friends. At least one is in the first scene, unless the user wants to be alone.
-${NPC_RULES}
+${NPC_RULES()}
 - Never put the secret of the user's character into another field.
 - facts: 4 to 8 short, neutral sentences that a writer could easily get wrong: who works where, what applies here, what has or has not happened yet. For an existing work only what you are certain of.
 - date: exact, with weekday if the calendar is ours. time: concrete.
@@ -3710,7 +3745,7 @@ RULES
 - Write new text. Do not reproduce passages from an existing work.
 - ${LIMITS}
 - Output only the prose, in the language of the world description.` },
-  { role: 'user', content: `WORLD\n${worldText(s)}\n\nFACTS\n${list(s.facts.map(f => f.text).filter(Boolean))}\n${docsText(s, [wish, s.world.setting])}\nSCENE\n${sceneText(s)}\n\nPEOPLE PRESENT\n${list([`${s.user.name} (the user's character): ${s.user.card || '-'}`, ...present(s).map(c => publicLine(c) + (c.voice ? ` Way of speaking: ${c.voice.replace(/\s*\n\s*/g, ' ')}` : ''))])}${wish ? `\n\nWISHES FOR THIS OPENING\n${wish}` : ''}` }];
+  { role: 'user', content: `WORLD\n${worldText(s)}\n\nFACTS\n${list(s.facts.map(f => f.text).filter(Boolean))}\n${docsText(s, [wish, s.world.setting])}\nSCENE\n${sceneText(s)}\n\nPEOPLE PRESENT\n${list([`${s.user.name} (the user's character): ${s.user.card || '-'}`, ...present(s).map(c => publicLine(c) + (voiceOf(c) ? ` Way of speaking: ${voiceOf(c).replace(/\s*\n\s*/g, ' ')}` : ''))])}${wish ? `\n\nWISHES FOR THIS OPENING\n${wish}` : ''}` }];
 }
 
 /* ---------- data ---------- */
@@ -4852,7 +4887,7 @@ function testStory() {
 }
 const testIdle = async () => { for (let i = 0; i < 1500 && (run || background.size); i++) await new Promise(z => setTimeout(z, 200)); };
 async function testSay(text, cheat) { $('#input').value = text; if (cheat) showCheat(true, cheat); const n = story.messages.length; await send(); await testIdle(); if (story.messages.length < n + 2) throw new Error('no reply'); }
-const BUILD = 19;      // goes up when prompts change, so that results can be compared
+const BUILD = 20;      // goes up when prompts change, so that results can be compared
 const TEST_STEPS = [
   ['relationships', async () => { await workOutBonds(); }],
   ['power', async () => { const p = readPower({ idea: 'Whenever I seal a deal with a handshake, I get a part of what the other person can do. Nobody else knows.' }); story.user.powers.push(p); await workOutPower(story, p, () => save(), () => {}, (x, bad) => { if (bad) throw new Error(x); }); if (!p.rules.trim() && !story.user.powers[0].rules.trim()) throw new Error('no rules'); }],
