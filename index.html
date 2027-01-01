@@ -791,7 +791,7 @@ const sleep = (ms, signal) => new Promise((ok, no) => {
 
 /* Hard limits per step. Effort is only a wish to the model, so a small job could otherwise think until the global limit.
    Medium effort doubles them, high effort uses the global limits from the settings. */
-const STEP_CAPS = { scene: [1500, 30], characters: [2000, 40], narrator: [3000, 60], checker: [2500, 40], archivist: [1500, 25], summary: [3000, 60], bonds: [2000, 40], life: [1500, 30], director: [4000, 60] };
+const STEP_CAPS = { scene: [1500, 30], characters: [2000, 40], narrator: [3000, 60], checker: [4000, 60], archivist: [1500, 25], summary: [3000, 60], bonds: [2000, 40], life: [1500, 30], director: [4000, 60] };
 function capsFor(step, effort) {
   if (step === 'review') return { tokens: 12000, sec: 240 };      // a single big task, and nobody waits for it in the story
   const cap = STEP_CAPS[step], f = effort === 'medium' ? 2 : 1;
@@ -910,7 +910,17 @@ function hideNames(s, npc, text, known) {
   return text;
 }
 const nameOf = (s, id) => (s.characters.find(c => c.id === id) || arr(s.universes).flatMap(u => u.characters).find(c => c.id === id))?.name;
-const sceneText = s => `Place: ${s.scene.place || 'not specified'}\nDate: ${s.scene.date || 'not specified'}\nTime: ${s.scene.time || 'not specified'}\nPresent: ${[s.user.name, ...present(s).map(c => c.name)].join(', ')}`;
+const sceneText = s => `Place: ${s.scene.place || 'not specified'}\nDate: ${s.scene.date || 'not specified'}\nTime: ${s.scene.time || 'not specified'}\nPresent: ${[s.user.name, ...present(s).map(c => c.name)].join(', ')}${(l => l.length ? `\nAlso here, seen in the story but without a card yet: ${l.map(g => g.text).join(', ')}` : '')(strangers(s))}`;
+/* People who appeared in a reply and wait for the user's yes. They are part of the scene all the same: from the passage in
+   which they arrive or act until somebody goes somewhere else or they leave. Gives the message from which each one is here. */
+function strangerSince(s, g) {
+  const l = s.messages.filter(m => !m.checking), from = Math.max(0, l.findLastIndex(m => m.move?.moved || m.jump || m.brk)), who = { name: g.text, aliases: arr(g.aliases) };
+  let at = -1; for (let i = from; i < l.length; i++) { const m = l[i];
+    if (m.role === 'story' && !m.aside && !m.brk && at < 0 && (m.id === g.msgId || actsIn(s, who, m.text))) at = i;
+    if (arr(g.gone).includes(m.id)) at = -1; }
+  return at < 0 ? null : l[at];
+}
+const strangers = s => s.suggestions.filter(g => g.type === 'newchar' && g.status === 'open' && strangerSince(s, g));
 
 const sentences = () => { const n = Math.max(2, Math.round(settings.maxWords / 12)); return `${n} to ${n + 2} sentences`; };
 const styleText = s => [s.style, s.styleNotes.trim() && 'ALSO\n' + s.styleNotes.trim(), s.styleExample.trim() && 'EXAMPLE OF THE RIGHT TONE. Match how it sounds, never reuse its content:\n' + s.styleExample.trim()].filter(Boolean).join('\n\n');
@@ -1059,6 +1069,7 @@ Otherwise answer with one JSON object and nothing else:
 - If the new place is where a known character lives or works, or belongs to them, that person is meant. List them with their exact name if they would be there at this time, and never invent somebody else for the same job.
 - One entry per single person, never a group such as "two students". Leave out people without a role in the scene.
 - Use the exact names of known characters, also if the message uses a nickname, a title or a description for them. Judge by who is meant, not by similar spelling: Tasha and Natasha may be two people. Name new people as the world names them. If they have no name, use their role.
+- People listed under "Also here" are already here. Never list them under present. If the message is meant for them alone, reacts is an empty list.
 - leaves: people who go away while ${s.user.name} stays.
 - first_words_there: the first 4 words of the message, copied exactly, that happen after arriving at the new place. Empty if the message ends with leaving or arriving.
 
@@ -1160,7 +1171,7 @@ function narratorPrompt(ctx) {
   const docs = docsText(s, [now, ...history.slice(-2).map(m => line(s, m)), ...Object.values(notes).flatMap(x => [x.action, ...x.spoken_points])], null, ctx.docs);
   const note = c => {
     const x = notes[c.id];
-    if (!x && ctx.background?.includes(c.id)) return `${c.name}: in the background. Is here but stays out of it: no dialogue, no interference. Mention at most in passing.`;
+    if (!x && ctx.background?.includes(c.id)) return `${c.name}: in the background. Is here but stays out of it: no dialogue, no interference. Mention at most in passing.${mayAnswer(userMsg, c) ? ` Only if ${s.user.name} has just spoken to them or turned to them, they answer briefly.` : ''}`;
     if (!x) return `${c.name}: no notes. Keep them in the background, without dialogue.`;
     return `${c.name} (${x.mood || 'neutral'})\n  wants (private, never state it): ${x.intent || '-'}\n  does: ${x.action || 'nothing special'}\n  says${x.to ? ` to ${x.to}` : ''}: ${x.spoken_points.length ? x.spoken_points.join(' | ') : 'nothing'}${c.voice && x.spoken_points.length ? `\n  way of speaking: ${c.voice.replace(/\s*\n\s*/g, ' ')}` : ''}`;
   };
@@ -1203,7 +1214,7 @@ ${sceneText(s)}
 ${list(present(s).map(c => { const x = publicLine(c); return (x.includes(c.name) ? x : `${c.name}: ${x}`) + aliasNote(c); }))}
 ${powerBlock(s)}${userMsg?.move ? `\nSCENE CHANGE, already decided\n${moveText(s, userMsg.move)} Show the current place and its people. Do not go back to anyone who is no longer here. If time was skipped, bridge it in one short sentence, then begin at the new moment.\n` : ''}
 CHARACTER NOTES FOR THIS PASSAGE
-${[...present(s)].sort((a, b) => { const o = Object.keys(notes), i = x => o.includes(x.id) ? o.indexOf(x.id) : 99; return i(a) - i(b); }).map(note).join('\n') || '(nobody else is present)'}
+${[...present(s)].sort((a, b) => { const o = Object.keys(notes), i = x => o.includes(x.id) ? o.indexOf(x.id) : 99; return i(a) - i(b); }).map(note).concat(strangers(s).map(g => `${g.text}: is here too, without notes. If ${s.user.name} has just spoken to them, turned to them or dealt with them, they must answer or act, briefly and in keeping with what they said and did in the recent passages. Otherwise mention them at most in passing.`)).join('\n') || '(nobody else is present)'}
 ${wornText(wornOut(s, history.filter(m => m.role === 'story' && !m.aside).map(m => m.text)))}${openingNote(s, history.filter(m => m.role === 'story' && !m.aside && !m.brk).map(m => m.text))}${direction ? `\nPLANNED EVENT. This is a plan, not finished text: tell it as a scene, and turn what someone says in it into real speech\n${direction}\nFirst show the outcome of what ${s.user.name} did and how the others react. Then let this happen near the end of the passage and stop there, so that the user can react. This event is the one exception to the rule that people do only what their notes say. Nobody knows that it was planned. Leave it out if it contradicts what ${s.user.name} just did.\n` : ''}
 ${userMsg?.skip ? `TIME SKIP the user asked for. Do not tell anything important that ${s.user.name} did meanwhile` : `WHAT ${s.user.name.toUpperCase()} JUST DID`}
 ${now || `(nothing visible. Let the scene continue without deciding anything for ${s.user.name}.)`}
@@ -1213,6 +1224,8 @@ Write the next passage. ${cheatText(userMsg) ? `About ${settings.maxWords} words
 
 /* The user's own instruction for one reply. It comes from outside the story and wins over everything except LIMITS.
    It stays with the message, so regenerating uses it again. Later replies only see its result. */
+/* In the background only because others were picked. Whoever the user put there, or who noticed nothing, stays silent. */
+const mayAnswer = (m, c) => !!m && !c.quiet && sawLatest(m, c.id);
 const cheatText = m => str(m?.cheat).trim();
 /* The director never gets the secret or private thoughts, because its events are seen by everyone. */
 function directorPrompt(s, history, userMsg, onlyPlan) {
@@ -1337,7 +1350,7 @@ ${sceneText(s)}
 ${powerBlock(s)}
 NOTES ON THIS DRAFT
 ${list([...(cheatText(userMsg) ? [`The user gave this instruction for the passage: "${cheatText(userMsg)}" It wins over all rules, facts, knowledge lists and other notes here. Whatever follows from it is correct and is never an error, also if it decides something for ${s.user.name}. If the draft clearly fails to carry it out, that is an error: correct it with as few changes as possible. Nobody in the story may mention the instruction.`] : []), ...(ctx.direction ? [`This event was planned for the passage and is correct, including people who arrive in it: ${ctx.direction}
-It is only a plan. The draft may tell it differently, use other words, other gestures and other small details or leave parts out. A difference from the plan alone is never an error and never a reason to change the draft`] : []), ...(userMsg?.move ? [`The scene has just changed, and that is correct. ${moveText(s, userMsg.move)}`] : []), ...(ctx.background?.length ? [`These people stay in the background: ${ctx.background.map(id => nameOf(s, id)).filter(Boolean).join(', ')}. Delete anything they say and any interference by them.`] : []), ...(userMsg ? truths(userMsg.text) : []).map(x => `This is true in this world and never an error, even if it differs from canon. Nobody may show it to be wrong or reject it, not even in a roundabout way such as "that does not belong in the sum". If someone does, replace that line with a short one in which they accept it: ${x}`), ...lengthNote(draft, 40 + (ctx.direction ? 40 : 0) + 20 * Math.max(0, Object.values(ctx.notes || {}).filter(x => x.spoken_points?.length).length - 1)),
+It is only a plan. The draft may tell it differently, use other words, other gestures and other small details or leave parts out. A difference from the plan alone is never an error and never a reason to change the draft`] : []), ...(userMsg?.move ? [`The scene has just changed, and that is correct. ${moveText(s, userMsg.move)}`] : []), ...[false, true].map(ok => [ok, present(s).filter(c => ctx.background?.includes(c.id) && mayAnswer(userMsg, c) === ok).map(c => c.name).join(', ')]).filter(x => x[1]).map(([ok, who]) => `These people stay in the background: ${who}. Delete anything they say and any interference by them${ok ? `, unless ${s.user.name} has just spoken to them or turned to them. Then a short answer by them is right and stays` : ''}.`), ...(l => l.length ? [`Also here, although without a card and a knowledge list: ${l.map(g => g.text).join(', ')}. What they say and do is right and stays, unless it contradicts the recent events.`] : [])(strangers(s)), ...(userMsg ? truths(userMsg.text) : []).map(x => `This is true in this world and never an error, even if it differs from canon. Nobody may show it to be wrong or reject it, not even in a roundabout way such as "that does not belong in the sum". If someone does, replace that line with a short one in which they accept it: ${x}`), ...lengthNote(draft, 40 + (ctx.direction ? 40 : 0) + 20 * Math.max(0, Object.values(ctx.notes || {}).filter(x => x.spoken_points?.length).length - 1)),
     ...leaks.map(l => `"${l}" is private information that nobody present knows. Remove it and any reaction to it.`),
     ...[...stock, ...tasteHits(draft), ...gestureHits(draft), ...askedAgain(draft, history.filter(m => m.role === 'story').map(m => m.text))].map(x => `Style: ${x}.`)])}
 
@@ -1953,18 +1966,20 @@ function biller(s, cost) {
 /* Known people who act in a reply although nobody had them in the scene, for example because the director brought them.
    Only a name at the start of a sentence followed by a verb counts, so talk about someone does not bring them here. */
 function arrivals(s, text, userMsg) {
-  const mv = userMsg?.move, behind = mv?.moved ? mv.before.present.filter(id => !mv.after.present.includes(id)) : [], t = text.replace(/"[^"]*"|“[^”]*”|„[^“”]*[“”]|«[^»]*»/g, ' ¶ ');
+  const mv = userMsg?.move, behind = mv?.moved ? mv.before.present.filter(id => !mv.after.present.includes(id)) : [];
+  return s.characters.filter(c => !c.present && !behind.includes(c.id)).filter(c => actsIn(s, c, text));
+}
+function actsIn(s, c, text) {
+  const t = text.replace(/"[^"]*"|“[^”]*”|„[^“”]*[“”]|«[^»]*»/g, ' ¶ ');
   const words = c => { if (isDescription(c.name)) return []; const w = c.name.trim().split(/\s+/); return [...new Set([c.name.trim(), w[0], w.at(-1), ...arr(c.aliases).filter(x => !isDescription(x))])].filter(x => /^\p{Lu}/u.test(x) && !PLAIN.has(x.toLowerCase())); };
   const NOT = /^(?:is|was|has|had|would|will|can|could|might|may|must|should|never|and|or|of|in|on|at|from|who|whose|with|by|ist|war|hat|hatte|würde|wird|kann|könnte|und|oder|von|aus|mit|der|die|das)$/;
   /* "The tracksuit man puts ..." for the "heavy man in the tracksuit": the beginning of a sentence up to its verb. */
   const starts = t.split(/[.!?…:¶]\s+|\n+|^\s*¶\s*/u).map(x => x.replace(/^[\s¶]+/, '').split(/\s+/).slice(0, 9)).filter(x => /^(?:the|a|an|der|die|das|ein|eine)$/i.test(x[0] || ''));
   const described = c => namesOf(c).filter(isDescription).some(d => starts.some(w => { for (let n = 2; n < w.length; n++) if (/^\p{Ll}+$/u.test(w[n]) && !NOT.test(w[n]) && !FILL.has(w[n]) && !normWords(d).includes(w[n])) { const x = w.slice(0, n).join(' '), sex = sexOf(normWords(d)); return !/['’]s\b/.test(x) && sameDescription(x, d) && (!sex || sexOf(normWords(x)) === sex); } return false; }));
-  return s.characters.filter(c => !c.present && !behind.includes(c.id)).filter(c => {
-    if (described(c)) return true;
-    const others = new Set([s.user.name.split(/\s+/), ...s.characters.filter(x => x !== c).map(words)].flat()), n = words(c).filter(x => !others.has(x)).map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')); if (!n.length) return false;
-    const m = new RegExp(`(?:^|[.!?…:¶]\\s+|\\n\\s*|,?\\s(?:and|und)\\s)(?:(?:Then|And|Dann|Und)\\s)?(?:${n.join('|')})\\s+(\\p{Ll}+)`, 'u').exec(t);
-    return !!m && !NOT.test(m[1]);
-  });
+  if (described(c)) return true;
+  const others = new Set([s.user.name.split(/\s+/), ...s.characters.filter(x => x !== c).map(words)].flat()), n = words(c).filter(x => !others.has(x)).map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')); if (!n.length) return false;
+  const m = new RegExp(`(?:^|[.!?…:¶]\\s+|\\n\\s*|,?\\s(?:and|und)\\s)(?:(?:Then|And|Dann|Und)\\s)?(?:${n.join('|')})\\s+(\\p{Ll}+)`, 'u').exec(t);
+  return !!m && !NOT.test(m[1]);
 }
 /* Produces one reply to userMsg (or simply continues, if userMsg is null). Appends it to the story. */
 async function generate(s, userMsg, retry) {
@@ -2056,6 +2071,8 @@ async function regenerate(m, stay = false) {
   if (userMsg && stay) { revertMove(s, userMsg, true); userMsg.sceneFixed = true; }
   else if (userMsg && !userMsg.sceneFixed) revertMove(s, userMsg, false);
   stick = true;
+  // Somebody who was added to the scene after this message was sent hears it in the new attempt.
+  if (userMsg && !userMsg.split) for (const c of present(s)) if (!arr(userMsg.deaf).includes(c.id) && !userMsg.witnesses.includes(c.id)) userMsg.witnesses.push(c.id);
   if (userMsg && deaf.size) {   // buttons changed before regenerating
     userMsg.deaf = [...deaf]; userMsg.witnesses = userMsg.witnesses.filter(id => !deaf.has(id)); if (userMsg.split) userMsg.split.after = userMsg.split.after.filter(id => !deaf.has(id)); deaf.clear();
   }
@@ -2117,6 +2134,9 @@ function forget(s, m) {
   s.suggestions = s.suggestions.filter(g => g.msgId !== m.id);
   for (const x of s.messages) if (x.bonded) for (const k of Object.keys(x.bonded)) if (x.bonded[k] === m.id) delete x.bonded[k];
   for (const c of s.characters) if (c.goalDone === m.id) delete c.goalDone;
+  // Somebody accepted earlier who only came with this message is not here any more without it.
+  if (at < 0 || at === s.messages.length - 1) for (const g of s.suggestions) if (g.type === 'newchar' && g.status === 'accepted' && g.since === m.id) { const c = s.characters.find(x => x.id === g.refId); if (c) c.present = false; }
+  for (const g of s.suggestions) if (arr(g.gone).includes(m.id)) { g.gone = g.gone.filter(x => x !== m.id); if (!g.gone.length) delete g.gone; }
   if (m.jump) undoJump(s, m.jump);
   if (s === story && (n || m.jump)) renderPane();
   return n;
@@ -2293,6 +2313,7 @@ function toSuggestions(s, reply, v, open = [], refs = new Map()) {
     if (!name || isUserName(s, name)) continue;
     const c = find(name), pending = g => g.status === 'open';
     if (c) { if (settings.saveScene && c.present !== val && !earlier.some(g => pending(g) && g.type === 'present' && g.charId === c.id && g.value === val)) add({ type: 'present', charId: c.id, value: val, text: '' }, isSure(sc)); }
+    else if (!val) { const g = earlier.find(g => g.type === 'newchar' && g.status === 'open' && [g.text, ...arr(g.aliases)].some(x => sameText(x, name) || sameDescription(x, name))); if (g && strangerSince(s, g)) g.gone = [...arr(g.gone), reply.id]; }
     else if (val && settings.suggestPeople && !earlier.some(g => g.type === 'newchar' && g.status !== 'accepted' && sameText(g.text, name))) add({ type: 'newchar', text: name });
   }
   return out;
@@ -2332,7 +2353,9 @@ function acceptSuggestion(s, g) {
     const l = g.charId ? c?.knowledge : s.facts, i = l ? l.findIndex(x => x.id === g.refId) : -1;
     if (i >= 0 && l[i].text === g.old) { if (g.text) l[i].text = g.text; else { g.was = copy(l[i]); g.index = i; l.splice(i, 1); } }
   }
-  else if (g.type === 'newchar') { const n = { id: uid(), name: g.text, ...(arr(g.aliases).length ? { aliases: g.aliases } : {}), card: '', voice: '', goal: '', relationship: '', bonds: [], knowledge: [], present: true }; s.characters.push(n); g.refId = n.id; }
+  else if (g.type === 'newchar') { const since = strangerSince(s, g), n = { id: uid(), name: g.text, ...(arr(g.aliases).length ? { aliases: g.aliases } : {}), card: '', voice: '', goal: '', relationship: '', bonds: [], knowledge: [], present: !!since }; s.characters.push(n); g.refId = n.id; if (since) g.since = since.id; else delete g.since;
+    // They have heard everything since they came, also what the user has just asked them.
+    if (since) for (const m of s.messages.slice(s.messages.indexOf(since))) if (!m.aside && !m.brk) for (const l of [m.witnesses, m.split?.after]) if (l && !l.includes(n.id)) l.push(n.id); }
   else if (g.type === 'power') {
     const p = s.user.powers.find(x => x.id === g.powerId), e = p?.entries.find(x => x.id === g.refId);
     if (p) g.from = powerLevel(p);
@@ -2391,6 +2414,7 @@ function undoSuggestion(s, g) {
     if (l && g.was) { if (!e) putAt(l, g.index, copy(g.was)); delete g.was; } else if (e && e.text === g.text) e.text = g.old;
   }
   else if (g.type === 'newchar') s.characters = s.characters.filter(x => x.id !== g.refId || x.card && x.card !== g.card || x.knowledge.some(k => !arr(g.known).includes(k.id)));
+  if (g.type === 'newchar' && !s.characters.some(x => x.id === g.refId)) for (const m of s.messages) { m.witnesses = m.witnesses.filter(id => id !== g.refId); if (m.split) m.split.after = m.split.after.filter(id => id !== g.refId); }
 }
 /* The newest messages stay out of the summary, because they are often regenerated. The narrator reads them in full anyway. */
 const SUMMARY_TAIL = 4;
@@ -4155,7 +4179,7 @@ function testStory() {
 }
 const testIdle = async () => { for (let i = 0; i < 1500 && (run || background.size); i++) await new Promise(z => setTimeout(z, 200)); };
 async function testSay(text, cheat) { $('#input').value = text; if (cheat) showCheat(true, cheat); const n = story.messages.length; await send(); await testIdle(); if (story.messages.length < n + 2) throw new Error('no reply'); }
-const BUILD = 9;      // goes up when prompts change, so that results can be compared
+const BUILD = 10;      // goes up when prompts change, so that results can be compared
 const TEST_STEPS = [
   ['relationships', async () => { await workOutBonds(); }],
   ['power', async () => { const p = readPower({ idea: 'Whenever I seal a deal with a handshake, I get a part of what the other person can do. Nobody else knows.' }); story.user.powers.push(p); await workOutPower(story, p, () => save(), () => {}, (x, bad) => { if (bad) throw new Error(x); }); if (!p.rules.trim() && !story.user.powers[0].rules.trim()) throw new Error('no rules'); }],
