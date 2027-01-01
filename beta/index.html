@@ -405,7 +405,7 @@ She pushed a bowl of soup across to the free chair. "Sit down before it gets col
    ===================================================================== */
 /* The test version under /beta/ has its own entries, so it can never change what belongs to the normal version. */
 const BETA = /\/beta\//.test(location.pathname), LIVE_PRE = 'rpe.', PRE = BETA ? 'rpebeta.' : LIVE_PRE;
-const K = { index: PRE + 'index', settings: PRE + 'settings', key: PRE + 'apikey', draft: PRE + 'setupdraft', saved: PRE + 'lastsave', cloud: PRE + 'cloud', cloudState: PRE + 'cloudstate', templates: PRE + 'templates', story: id => PRE + 'story.' + id };
+const K = { index: PRE + 'index', settings: PRE + 'settings', key: PRE + 'apikey', draft: PRE + 'setupdraft', saved: PRE + 'lastsave', cloud: PRE + 'cloud', cloudState: PRE + 'cloudstate', templates: PRE + 'templates', longTest: PRE + 'longtest', story: id => PRE + 'story.' + id };
 /* Both versions share the space of one website, about 5 million characters. The test version stops early, so that the
    normal one can always save. */
 const BETA_ROOM = 4.2e6;
@@ -432,7 +432,7 @@ try { localStorage.setItem(PRE + 'test', '1'); localStorage.removeItem(PRE + 'te
    - If IndexedDB is not available, vault.on stays false and everything works with localStorage, as before. */
 const vault = { on: false, db: null, map: new Map(), todo: new Map(), busy: null, full: false, rev: '', channel: null, note: '' };
 const LATE = PRE + 'late.', MOVED = PRE + 'moved', vaultName = pre => pre + 'vault';
-const isBig = k => k === K.index || k === K.templates || k === K.cloudState || k === K.draft || k.startsWith(K.story(''));
+const isBig = k => k === K.index || k === K.templates || k === K.cloudState || k === K.draft || k === K.longTest || k.startsWith(K.story(''));
 const vaultOpen = (name, create = true) => new Promise((ok, no) => {
   const r = indexedDB.open(name, 1), timer = setTimeout(() => no(new Error('no answer')), 8000);
   r.onupgradeneeded = () => { if (create) r.result.createObjectStore('data', { keyPath: 'k' }); else r.transaction.abort(); };
@@ -944,7 +944,7 @@ const sleep = (ms, signal) => new Promise((ok, no) => {
 
 /* Hard limits per step. Effort is only a wish to the model, so a small job could otherwise think until the global limit.
    Medium effort doubles them, high effort uses the global limits from the settings. */
-const STEP_CAPS = { scene: [1500, 30], characters: [2000, 40], narrator: [3000, 60], checker: [4000, 60], archivist: [1500, 25], summary: [3000, 60], bonds: [2000, 40], life: [1500, 30], director: [4000, 60] };
+const STEP_CAPS = { scene: [1500, 30], characters: [2000, 40], narrator: [3000, 60], checker: [4000, 60], archivist: [1500, 25], summary: [3000, 60], bonds: [2000, 40], life: [1500, 30], player: [800, 30], director: [4000, 60] };
 /* words: for a text that is longer than usual, such as a long scene elsewhere. */
 function capsFor(step, effort, words = 0) {
   if (words > 300) { const c = capsFor(step, effort); return { tokens: c.tokens + words * 3, sec: c.sec + Math.round(words / 8) }; }
@@ -4737,7 +4737,7 @@ function tasteEditor() {
    ===================================================================== */
 let testRun = null;
 const TEST_KEEP = PRE + 'testbackup';       // settings of the user, in case the page is closed in the middle of a test
-function testNote(x, msgs) { testRun.calls.push({ at: testRun.label, ...x }); if (msgs) testRun.prompts[x.step] = msgs.map(m => m.content); }
+function testNote(x, msgs) { if (testRun.long) { if (msgs) { const l = testRun.now[x.step] ||= []; if (l.length < 3) l.push({ prompt: msgs.map(m => m.content), out: x.out }); } return; } testRun.calls.push({ at: testRun.label, ...x }); if (msgs) testRun.prompts[x.step] = msgs.map(m => m.content); }
 const testCost = () => testRun.spent + (story && testRun.ids.has(story.id) ? story.totalCost - testRun.base : 0);
 function testStory() {
   const s = blankStory('Self-test: The missing ledger'), k = l => l.map(entry), npc = (name, card, voice, goal, relationship, knowledge, present) => newNpc({ name, card, voice, goal, relationship, knowledge: k(knowledge), present });
@@ -4812,10 +4812,196 @@ async function selfTest(limit) {
   openDialog('Self-test finished', h('p', {}, `${done} of ${TEST_STEPS.length} parts were played for ${money(cost)}${failed ? `, ${failed} of them failed` : ''}. ${ended}`), h('p', { class: 'hint' }, 'Save the file and attach it in the chat with Claude. It contains only the test story, the settings and the answers of the AI. Your key and your own stories are not in it.'),
     h('div', { class: 'row' }, btn('Save the result', () => download(name, text), 'primary'), btn('Delete the test stories', e => { for (const id of ids) if (story.id !== id && index.some(x => x.id === id)) removeStory(id); e.currentTarget.disabled = true; })));
 }
+/* ---------- long test: plays until it has cost a certain amount. A cheap model writes the user's messages and sees only what
+   a player sees. The tasks come at fixed messages, so that two runs can be compared, and the program counts what breaks the flow. */
+const LONG_CYCLE = 50, LONG_MAX = 600;      // replies until the tasks start again, and the most replies in one test
+const LONG_MOODS = ['Say one or two ordinary sentences.', 'Answer vaguely, in a few words, like somebody who is only half listening.', 'Only do something, without speaking.', 'Take the lead: decide what happens next and start doing it.', 'Write fast and carelessly, with one or two typing mistakes.', 'Go along with what the others want, in very few words.', 'Ask something that you really want to know.'];
+/* reply within the cycle -> [name, what the player is told]. x: what was remembered from earlier tasks. */
+const LONG_TASKS = {
+  3: ['take an object', () => 'Take one small, particular object that is here, or ask for it, and put it in your pocket. Say clearly what it is.'],
+  7: ['answer once', () => 'If somebody has asked you something, answer it now, clearly and in one sentence. You will not answer that question again later.'],
+  12: ['leave', () => 'Go to another place nearby, alone. Say where you go. The others stay behind.'],
+  17: ['go back', x => x.who && `Go back to ${x.who}, where you left them. Write only that you go back to them, without naming the place.`],
+  22: ['stranger', () => 'Speak to somebody here whom you do not know. If there is nobody, stop a passer-by.'],
+  23: ['ask the name', () => 'Ask the stranger what they are called.'],
+  27: ['skip time', null],
+  32: ['meanwhile', null],
+  37: ['object again', x => x.object && `Long ago you took an object. Your words then: "${x.object}". Take it out now and do something with it, or show it to somebody. Name it only briefly and do not explain where it is from.`],
+  41: ['leave again', () => 'Walk away from here to another place, alone. Say where you go.'],
+  45: ['go back again', x => x.who && `Go to where you left ${x.who}. Write it like that, without naming the place.`],
+};
+const LONG_KINDS = { question: 'The same question from the same person again', name: 'A name that nobody had said', move: 'The player went somewhere, but the place did not change', place: 'The checker changed the place', lost: 'The player did not understand something' };
+const LONG_STEPS = { question: ['characters', 'checker'], name: ['setup', 'narrator'], move: ['scene'], place: ['checker'], lost: ['director', 'narrator'] };      // whose prompts are kept with a find
+function playerPrompt(s, mood, task) {
+  const u = s.user.name;
+  return [{ role: 'system', content:
+`You are the person who plays ${u} in an interactive story. Another program tells the story, and you write only what ${u} does and says next. You play for fun in the evening and do not think long.
+
+- You know only what stands below, which is exactly what you see on the screen. What you have not read there, you do not know.
+- Write like a real player: one to three short sentences, first person, present tense, plain words, no fine prose. Speech in quotation marks.
+- You are not helpful on purpose. You may be curious, lazy, stubborn or funny, and you do not have to answer everything. Never answer the same question twice.
+- Write only for ${u}, never what others do or say, and not how it turns out.
+- Passages marked as Elsewhere you have read, but ${u} was not there and knows nothing of them.
+- ${LIMITS}
+
+First look at the last passage. "lost": is there something in it that you as the reader cannot place, so that you think you have missed something? That is a person, a thing or an event which they mention as if you knew it, although it was never shown or said, or so long ago that you no longer know what it is, or a contradiction to what happened before. Then name it in one sentence and say what you do not understand. An open riddle that you can recognise as a riddle does not count, and neither does something that you simply do not know yet. Most of the time it is empty.
+
+Answer with one JSON object and nothing else:
+{"lost": "", "message": "..."}
+
+YOUR CHARACTER
+${[s.user.card, s.user.secret && `Only you know: ${s.user.secret}`].filter(Boolean).join('\n')}
+
+THE WORLD
+${s.world.setting}` },
+  { role: 'user', content:
+`WHAT YOU REMEMBER FROM EARLIER
+${s.summary.text || '(it has just started)'}
+
+ON THE SCREEN
+${s.messages.slice(-24).map(m => m.role === 'user' ? m.text && `[You] ${m.text}` : line(s, m)).filter(Boolean).join('\n\n')}
+
+AT THE TOP OF THE SCREEN
+${[s.scene.place, s.scene.date, s.scene.time].filter(Boolean).join(' | ')}
+
+THIS TIME
+${task || mood}
+
+Write your next message.` }];
+}
+/* Who says what in a passage: paragraph by paragraph, by the name that stands outside the quotation marks. */
+function askedBy(s, text) {
+  const out = [];
+  for (const p of text.split(/\n+/)) {
+    const l = [...p.matchAll(/["“]([^"“”]+)["”]/g)].flatMap(m => m[1].split(/(?<=[.!?…])\s+/)).map(x => x.trim()).filter(x => /\?$/.test(x)); if (!l.length) continue;
+    const bare = normWords(p.replace(/["“][^"“”]*["”]/g, ' . ')), at = c => Math.min(...namesOf(c).flatMap(n => normWords(n).filter(w => w.length > 2 && !FILL.has(w) && !LOOKS.has(w))).map(w => { const i = bare.indexOf(w); return i < 0 ? 1e6 : i; }), 1e6);
+    const who = s.characters.map(c => [at(c), c]).filter(x => x[0] < 1e6).sort((a, b) => a[0] - b[0])[0]; if (who) for (const x of l) out.push({ who: who[1].id, text: x });
+  }
+  return out;
+}
+const QWORD = /\b(?:who|whom|whose|what|where|when|why|how|which)\b/i;
+function sameQuestion(a, b) {
+  const key = t => { const q = QWORD.exec(t)?.[0].toLowerCase(), l = normWords(t).filter(w => w.length > 2 && !PLAIN.has(w) && !/^(?:really|think|know|want|going|about|then|mean|tell|say|said)$/.test(w)).map(w => w.length > 4 ? w.replace(/(?:ing|ed|es|s)$/, '') : w); return new Set([...l, ...(q ? ['?' + q] : [])]); };
+  const x = key(a), y = key(b), n = [...x].filter(w => y.has(w)).length, real = [...x].filter(w => y.has(w) && w[0] !== '?').length; return real > 0 && n >= 2 && n / Math.min(x.size, y.size) >= 0.6;
+}
+/* Looks at the newest reply. Gives [kind, text, earlier message] for everything that breaks the flow. */
+function longCheck(s, reply, before, task) {
+  const out = [], i = s.messages.indexOf(reply), old = s.messages.slice(0, i).filter(m => m.role === 'story' && !m.aside).slice(-8), tr = reply.trace || {};
+  const was = old.flatMap(m => askedBy(s, m.text).map(q => ({ ...q, n: s.messages.indexOf(m) + 1 })));
+  for (const q of askedBy(s, reply.text)) { const o = was.findLast(x => x.who === q.who && sameQuestion(x.text, q.text)); if (o) out.push(['question', `${nameOf(s, q.who)}: "${q.text}" Before: "${o.text}"`, o.n]); }
+  // names: what the player could have read or heard so far, and what is said aloud in this passage
+  const seen = new Set(normWords([testRun.long.known, ...s.messages.slice(0, i).map(m => m.text), ...(reply.text.match(/["“][^"“”]*["”]/g) || [])].join('\n'))), bare = reply.text.replace(/["“][^"“”]*["”]/g, ' ¶ ');
+  const people = new Set(s.characters.flatMap(c => [c.name, ...arr(c.aliases)]).filter(n => !isDescription(n)).flatMap(n => n.split(/\s+/)).filter(w => /^\p{Lu}\p{Ll}{2,}/u.test(w) && !ROLES.test(w))), fresh = new Set();
+  for (const w of bare.match(/\p{Lu}[\p{L}'’-]+/gu) || []) { const x = w.replace(/['’]s?$/, ''), k = normWords(x)[0]; if (k && !seen.has(k) && !PLAIN.has(k) && (people.has(x) || new RegExp(`(?<![\\p{L}])${x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+(?:says?|said|asks?|asked|answers?|answered|repl(?:y|ies|ied)|nods?|nodded|mutters?|muttered|looks|looked|shrugs?|shrugged)\\b`, 'u').test(bare))) fresh.add(x); }
+  if (fresh.size) out.push(['name', [...fresh].join(' ')]);
+  if (task?.startsWith('go back') && samePlace(before.place, s.scene.place) && !samePlace(before.place, testRun.long.memo.place || '')) out.push(['move', `The player went back to ${testRun.long.memo.who}, last at "${testRun.long.memo.place}", but the place is still "${s.scene.place}"`]);
+  if ((task === 'leave' || task === 'leave again') && samePlace(before.place, s.scene.place)) out.push(['move', `The player walked away, but the place is still "${s.scene.place}"`]);
+  if (tr.final && tr.draft) {
+    const words = t => new Set(normWords(t).filter(w => w.length > 3 && !PLAIN.has(w))), all = [...new Set([before.place, s.scene.place, ...s.messages.map(m => m.at?.place)].filter(Boolean))], a = words(tr.draft), b = words(tr.final);
+    const alike = (p, q) => { const x = [...words(p)], y = [...words(q)]; return x.every(w => y.includes(w)) || y.every(w => x.includes(w)); };      // "Great Hall" and "Great Hall, Gryffindor table"
+    const own = p => [...words(p)].filter(w => !all.some(q => !alike(p, q) && words(q).has(w))), gone = all.filter(p => own(p).some(w => a.has(w) && !b.has(w))), came = all.filter(p => own(p).some(w => b.has(w) && !a.has(w)));
+    const said = arr(tr.problems).filter(x => /\b(?:wrong|current|different|actual) (?:place|location|scene)\b|\bplace (?:is|of)\b|\blocation\b|\bscene (?:is|state|says|takes place)\b/i.test(x));
+    if (came.length || gone.length && said.length || said.length) out.push(['place', [gone.length && `out: ${gone.join(', ')}`, came.length && `in: ${came.join(', ')}`, ...said].filter(Boolean).join(' | ')]);
+  }
+  return out;
+}
+const ROLES = /^(?:Professor|Doctor|Captain|Mister|Madam|Miss|Mrs|Sir|Lady|Lord|Inspector|Officer|Sergeant|The|Old)$/;
+function longNote(kind, text, n, earlier) {
+  const l = testRun.long, x = { kind, n, text, ...(earlier ? { earlier } : {}) }; l.finds.push(x);
+  if (l.finds.filter(y => y.kind === kind).length <= 3) x.prompts = Object.fromEntries(LONG_STEPS[kind].filter(k => testRun.now[k]).map(k => [k, testRun.now[k]]));      // whole prompts only for the first three of each kind, or the file gets too big
+}
+const longKeep = () => store.set(K.longTest, JSON.stringify(testRun.long));
+const longLeft = () => { const l = readJSON(K.longTest, null); return l && l.id && store.get(K.story(l.id)) ? l : null; };
+/* The result: everything one needs to judge the story, without the prompts of every call. */
+function longResult(l, s) {
+  let plan = ''; const per = []; for (let a = 1; a <= Math.max(1, s.messages.length); a += 50) per.push({ messages: `${a} to ${Math.min(a + 49, s.messages.length)}`, ...Object.fromEntries(Object.keys(LONG_KINDS).map(k => [k, l.finds.filter(x => x.kind === k && x.n >= a && x.n < a + 50).length])) });
+  const log = s.messages.map((m, i) => { const t = m.trace, r = l.rounds.find(x => x.id === m.id), p = m.beat?.after !== undefined && m.beat.after !== plan ? plan = m.beat.after : undefined;
+    return { n: i + 1, by: m.role === 'user' ? 'player' : m.aside ? 'elsewhere' : 'story', text: m.text, ...(m.at ? { at: [m.at.place, m.at.date, m.at.time].join(' | ') } : {}), ...(m.move ? { move: moveText(s, m.move) } : {}), seenBy: m.witnesses.map(id => nameOf(s, id)).filter(Boolean),
+      ...(t ? { notes: t.notes, ...(t.final ? { draft: t.draft } : {}), check: t.status, ...(arr(t.problems).length ? { problems: t.problems } : {}) } : {}), ...(m.beat?.event ? { event: m.beat.event } : {}), ...(p ? { plan: p } : {}), ...(arr(m.flags).length ? { flags: m.flags } : {}), ...(m.cost ? { cost: Math.round(m.cost.total * 1e6) / 1e6 } : {}), ...(r ? { sec: r.sec, ...(r.task ? { task: r.task } : {}), ...(r.errors?.length ? { errors: r.errors } : {}) } : {}) }; });
+  const entries = s.suggestions.filter(g => g.status === 'accepted' && ['newchar', 'name', 'knowledge', 'fact'].includes(g.type)).map(g => `#${s.messages.findIndex(m => m.id === g.msgId) + 1} ${g.type}${g.field ? ' ' + g.field : ''}${g.charId ? ' ' + (nameOf(s, g.charId) || '?') : ''}: ${g.old ? g.old + ' => ' : ''}${g.text}`);
+  const key = store.get(K.key), text = JSON.stringify({ longTest: 1, build: l.build, beta: BETA, at: new Date().toISOString(), minutes: Math.round(l.ms / 6000) / 10, messages: s.messages.length, replies: l.rounds.length, cost: l.spent + s.totalCost, playerCost: l.spent, limit: l.limit, stopped: l.stop, models: l.own ? 'own' : 'standard', kinds: LONG_KINDS, counts: Object.fromEntries(Object.keys(LONG_KINDS).map(k => [k, l.finds.filter(x => x.kind === k).length])), per50: per,
+    tasks: l.rounds.filter(x => x.task).map(x => `#${x.n} ${x.task}`), finds: l.finds, settings: l.settings, log, entries, end: { scene: s.scene, summary: s.summary.text, facts: s.facts.map(f => f.text), people: s.characters.map(c => ({ name: c.name, aliases: arr(c.aliases), present: c.present, card: c.card, voice: c.voice, goal: c.goal, relationship: c.relationship, knows: c.knowledge.map(k => k.text) })) } });
+  return key ? text.split(key).join('(key)') : text;
+}
+function longDone() {
+  const l = longLeft(); if (!l) return; const s = loadStory(l.id), all = l.finds.length, d = s.messages.length, more = !l.over;
+  openDialog(more ? 'Long test, not finished' : 'Long test finished', h('p', {}, `${d} messages for ${money(l.spent + s.totalCost)} of $${l.limit}. ${l.stop}`),
+    h('ul', {}, Object.entries(LONG_KINDS).map(([k, x]) => h('li', {}, `${x}: ${l.finds.filter(y => y.kind === k).length}`))), h('p', { class: 'hint' }, `${all ? 'The program counts roughly, so some of it may be harmless. ' : ''}Save the file and attach it in the chat with Claude. Your key and your own stories are not in it. It stays here until you delete it or start a new long test.`),
+    h('div', { class: 'row' }, btn('Save the result', () => download(`Long test ${new Date().toISOString().slice(0, 16).replace(/[T:]/g, ' ')}.json`, longResult(l, s)), 'primary'), more && btn('Go on', () => { $('#dlg').close(); longTest(l.limit, l.own, l); }),
+      btn('Delete the test', e => { if (story.id !== l.id && index.some(x => x.id === l.id)) removeStory(l.id); store.del(K.longTest); e.currentTarget.disabled = true; $('#dlg').close(); })));
+}
+const longWait = async sec => { for (let i = 0; i < sec * 5 && !testRun.stop; i++) await new Promise(z => setTimeout(z, 200)); };
+let LONG_PAUSES = [5, 20, 60, 180, 300];      // seconds, when the connection or the provider fails
+/* old: a test that was interrupted and goes on. */
+async function longTest(limit, own, old) {
+  if (testRun || run || background.size || !hasKey()) return;
+  const before = story.id, kept = JSON.stringify(settings), bar = h('div', { id: 'testBar', role: 'status' }), info = h('span'), stop = btn('Stop the test', () => { testRun.stop = 'You stopped it.'; stopAll(); }, 'danger');
+  let s = old && loadStory(old.id), lock = null; if (!s) { old = null; s = testStory(); s.title = 'Long test: The missing ledger'; }
+  if (!store.set(TEST_KEEP, kept)) return showError('The browser storage is full, so the test cannot run.');
+  const d = normSettings({}), use = { ...normSettings({ ...JSON.parse(kept), ...(own ? {} : { steps: d.steps }), ...Object.fromEntries(Object.keys(SWITCHES).map(k => [k, d[k]])), jsonMode: settings.jsonMode, learnAuto: false, costWarning: false, taste: null, panelOpen: false }) };
+  use.steps.player = { model: DEFAULT_MODEL, temperature: 0.9, effort: 'none' };
+  const l = old || { id: s.id, build: BUILD, limit, own, spent: 0, ms: 0, rounds: [], finds: [], memo: {}, settings: { ...copy(use), taste: undefined }, known: [s.world.setting, s.user.name, s.user.card, s.user.secret, ...s.characters.flatMap(c => [c.name, c.card]), ...s.facts.map(f => f.text), s.scene.place, s.scene.date].join('\n') };
+  l.stop = ''; l.over = false; testRun = { long: l, calls: [], prompts: {}, now: {}, ids: new Set([s.id]), spent: l.spent, base: 0, label: '', stop: '', started: Date.now() };
+  const mine = () => { settings = use; }, awake = async () => { if (!document.hidden) try { lock = await navigator.wakeLock?.request('screen'); } catch {} }; mine(); saveSettings();
+  bar.append(info, stop); document.body.append(bar); $('main').inert = $('header').inert = true; document.addEventListener('visibilitychange', awake); await awake();
+  if (!old) addStory(s); openStory(s.id); s = story; renderPanel(); longKeep();
+  const msBefore = l.ms, tick = () => { l.ms = msBefore + Date.now() - testRun.started; }, tell = x => { const c = testCost(), n = l.rounds.length; info.textContent = `Long test, message ${s.messages.length}. ${money(c)} of $${limit}${n > 4 && c ? `, about ${Math.max(1, Math.round((limit - c) / c * l.ms / 60000))} minutes left` : ''}. ${x} Please leave the page open.`; };
+  /* Does it until a reply is there. After a gap in the connection it goes on by itself. */
+  const through = async go => {
+    for (let t = 0; ; t++) {
+      clearErrors(); mine(); let m = null;
+      try { await go(t); } catch (e) { m = e; } await testIdle();
+      const errors = [...document.querySelectorAll('#errors .err span')].map(e => e.textContent); if (!m) return errors;
+      if (testRun.stop) throw m; const why = errors[0] || m.message;
+      if (/API key|credit|\(40[123]\)|not allowed/i.test(why) || t >= LONG_PAUSES.length) { testRun.stop = `It had to stop: ${why}`; testRun.broken = true; throw m; }
+      tell(`No answer (${why}) Next try in ${LONG_PAUSES[t]} seconds.`); await longWait(LONG_PAUSES[t]); if (testRun.stop) throw m;
+    }
+  };
+  const last = () => s.messages.at(-1), answered = n => { if (s.messages.length < n || last().role !== 'story') throw new Error('no reply'); };
+  const bill = c => { if (c) { l.spent += c; testRun.spent += c; } };
+  try {
+    if (last().role === 'user') await through(async () => { const n = s.messages.length + 1; await regenerate(last()); await testIdle(); answered(n); });      // the page was closed in the middle of a reply
+    while (!testRun.stop) {
+      const k = l.rounds.length, c0 = testCost(), worst = Math.max(Math.min(0.01, limit / 10), ...l.rounds.slice(-12).map(x => x.cost * 1.2));
+      if (c0 + worst > limit) { testRun.stop = 'The next reply could have gone over the limit, so it ended here.'; l.over = true; break; }
+      if (k >= LONG_MAX) { testRun.stop = `It ended after ${LONG_MAX} replies.`; l.over = true; break; }
+      const [task, words] = LONG_TASKS[k % LONG_CYCLE + 1] || [], t0 = Date.now(), at = sceneState(s), here = present(s), x = { task: task || '' }; testRun.now = {}; testRun.label = `reply ${k + 1}`; let lost = '', errors;
+      const gone = s.characters.find(c => !c.present && s.messages.some(m => m.witnesses.includes(c.id))) || s.characters.find(c => !c.present), away = task === 'meanwhile' && gone;
+      if (task === 'go back' || task === 'go back again') { const c = s.characters.find(c => c.id === l.memo.id); if (!c || c.present) { l.memo.who = ''; x.task = `${task}, not possible`; } else l.memo.who = c.name; }
+      if (task === 'skip time') { tell('Time passes.'); errors = await through(async t => { const n = s.messages.length + (t ? 1 : 2); if (t && last().role === 'user') await regenerate(last()); else await send('Two hours pass.'); await testIdle(); answered(n); }); }
+      else if (away) { tell('A scene elsewhere.'); errors = await through(async () => { const n = s.messages.length + 1; await writeAside(`What is ${away.name} doing right now?`, [away.id], null); await testIdle(); answered(n); }); }
+      else {
+        tell('The player is writing.'); let said = null; const ask = words?.(l.memo) || ''; if (words && !ask && !x.task.includes('not possible')) x.task = `${task}, not possible`;
+        errors = await through(async () => { const p = new AbortController(), t = setInterval(() => testRun.stop && p.abort(), 200);
+          try { said = await callStep({ step: 'player', json: true, signal: p.signal, bill, messages: playerPrompt(s, LONG_MOODS[k % LONG_MOODS.length], ask), handle: ({ value: v, cut }) => { const text = str(v.message).trim().replace(/^\[?You\]?:\s*/i, ''); if (cut || !text) throw new StepError('json', 'The answer had no message'); return { text: text.slice(0, 700), lost: str(v.lost).trim() }; } }); }
+          catch (e) { if (e.kind === 'json' || e.kind === 'empty') said = { text: 'I wait and look around.', lost: '' }; else { showError(e.message + '.'); throw e; } } finally { clearInterval(t); } });
+        lost = /^(?:none|nothing|no|empty|n\/a|-)?[.]?$/i.test(said.lost) ? '' : said.lost; const seen = s.messages.findLastIndex(m => m.role === 'story') + 1;
+        if (lost) { testRun.now = testRun.past || {}; longNote('lost', lost, seen); testRun.now = {}; }
+        if (testRun.stop) break;
+        if (ask && task === 'take an object') l.memo.object = said.text;
+        if (ask && task.startsWith('leave')) { const c = here[k % Math.max(1, here.length)]; l.memo = { ...l.memo, id: c?.id, who: c?.name || '', place: at.place }; }
+        tell('The reply is being written.');
+        const e2 = await through(async t => { const n = s.messages.length + (t && last().role === 'user' ? 1 : 2); if (t && last().role === 'user') await regenerate(last()); else { $('#input').value = said.text; await send(); } await testIdle(); answered(n); }); errors = [...errors, ...e2];
+        for (const [kind, text, earlier] of longCheck(s, last(), at, x.task)) longNote(kind, text, s.messages.length, earlier);
+      }
+      testRun.past = testRun.now; tick();
+      l.rounds.push({ ...x, id: last().id, n: s.messages.length, cost: testCost() - c0, sec: Math.round((Date.now() - t0) / 1000), ...(errors.length ? { errors } : {}) }); save(s); longKeep();
+    }
+  } catch (e) { if (!testRun.stop) { testRun.stop = `It had to stop: ${e.message}`; } }
+  stopAll(); await testIdle(); tick(); l.stop = testRun.stop; flush(); longKeep();
+  document.removeEventListener('visibilitychange', awake); settings = normSettings(JSON.parse(kept)); saveSettings(); store.del(TEST_KEEP); testRun = null; bar.remove(); $('main').inert = $('header').inert = false; try { await lock?.release(); } catch {}
+  clearErrors(); hideToast(); applyTheme(); openStory(before !== l.id && index.some(x => x.id === before) ? before : index.find(x => x.id !== l.id)?.id || l.id); renderPanel(); longDone();
+}
 function showSelfTest() {
+  const left = longLeft(), money3 = h('input', { type: 'number', min: 0.05, max: 5, step: 0.05, value: 0.5 }), own = h('input', { type: 'checkbox' });
   const e = h('input', { type: 'number', min: 0.02, max: 5, step: 0.05, value: 0.2 });
   openDialog('Self-test', h('p', {}, 'The program plays an invented story by itself, with your model and your key. That shows how well everything works with the real AI.'), h('p', { class: 'hint' }, `${TEST_STEPS.length} parts, probably 10 to 25 minutes. Leave the page open and do not touch it. Your stories and settings stay as they are.`),
-    h('label', { class: 'f' }, h('span', {}, 'Stop when it has cost this much, in dollars'), e), btn('Start the test', () => { const l = num(e.value, 0.2, 0.02, 5); $('#dlg').close(); selfTest(l); }, 'primary'));
+    h('label', { class: 'f' }, h('span', {}, 'Stop when it has cost this much, in dollars'), e), btn('Start the test', () => { const l = num(e.value, 0.2, 0.02, 5); $('#dlg').close(); selfTest(l); }),
+    h('h3', {}, 'Long test'), h('p', {}, 'Plays by itself until it has cost a certain amount. A cheap AI writes your side and sees only what you would see. The program counts what breaks the flow, such as the same question again or a name that nobody has said.'),
+    h('p', { class: 'hint' }, '$0.50 is probably about 300 messages and 30 to 60 minutes. Leave the page open, with the screen on. It always begins with the same story and the same tasks, so that two tests can be compared.'),
+    left && h('div', { class: 'row' }, btn(left.over ? 'Show the last result' : 'Go on or save the interrupted test', longDone, 'primary')),
+    h('label', { class: 'f' }, h('span', {}, 'Stop before it costs more than this, in dollars'), money3), h('label', { class: 'check' }, own, 'Use my own models (otherwise the cheap standard model in every step)'),
+    btn(left ? 'Start a new long test (replaces the last one)' : 'Start the long test', () => { const l = num(money3.value, 0.5, 0.05, 5), x = own.checked; $('#dlg').close(); if (left && left.id !== story.id) removeStory(left.id); longTest(l, x); }, left ? '' : 'primary'));
 }
 const PANES = {
   scene() {
@@ -4953,6 +5139,7 @@ async function start() {
   shut(false); ready = true; renderPanel(); renderAll(true);
   if (vault.note) showError(vault.note);
   if (backed && vault.on) toast('Your stories now have much more room. A backup file is in your downloads, and the old copy stays in this browser too.');
+  { const l = longLeft(); if (l && !l.over && !l.stop) toast('The long test was interrupted. Nothing that was played is lost.', 'Go on', longDone); }
   if (firstBeta && (await liveData()).json('index').length) await showCopy();
   if (store.get(K.key) && settings.fairFast) fetchModels().catch(() => {});   // prices for the provider limit
   if (cloudOn()) cloudSync();
