@@ -157,6 +157,8 @@ T={
  R.other='nonsense';D={};B('Work out the rules').click();for(let i=0;i<100&&powerBusy.size;i++)await W(10);ok('error',$('#errors').textContent.length>5&&p.rules==='');R.other=A;clearErrors();openSetup(story);goStep('me');B('Work out the rules','#setup').click();for(let i=0;i<100&&powerBusy.size;i++)await W(10);ok('in setup',p.rules=='When: yes'&&$('#setup').textContent.includes('Now: level'));closeSetup();ok('others do not see it in ideas',!setupContext(story).includes('When: yes')&&!setupContext(story).includes('MYABILITY'));''',
 }
 from beta_checks import T as T2;T.update(T2)
+# not yet in the normal version
+if 'function runFresh' not in open(SRC,encoding='utf-8').read():T={k:v for k,v in T.items() if not k.startswith('fresh story')}
 only=[x for x in sys.argv[1:] if x!='beta']
 if only:T={k:v for k,v in T.items() if any(x in k for x in only)}
 bad=0;tot=0

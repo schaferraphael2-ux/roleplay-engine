@@ -52,6 +52,14 @@ with sync_playwright() as p:
     A.evaluate('async()=>{await say("A1");await idle()}');A.evaluate(S);B.evaluate('async()=>{await say("B1");await idle();await say("B2");await idle()}');B.evaluate(S)
     ok('asks','Changed on two devices' in B.inner_text('#dlg') and B.input_value('#dlg select')=='mine');B.select_option('#dlg select','both');B.click('#dlg button.primary');B.evaluate(S)
     ok('both kept',B.evaluate('index.length')==2 and sum(k.startswith('stories/') for k in files)==2,list(files));A.evaluate(S);ok('A sees both and mine won',sorted(A.evaluate('index.map(x=>loadStory(x.id).messages.length)'))==[7,9],A.evaluate('index.map(x=>loadStory(x.id).messages.length)'))
+    # a fresh story goes up as a story of its own and arrives complete
+    if 'runFresh' in html:
+        k0=len([k for k in files if k.startswith('stories/')]);oid=A.evaluate('story.id');before=files['stories/'+oid+'.json']
+        A.evaluate('''async()=>{R.fresh=b=>{const y=b.messages[0].content,u=b.messages[1].content;if(u.includes('AS A WHOLE'))return {summary:'FRESHSUM',facts:[],here:[],new_people:[],problems:['TIME']};const ids=/Write new records for these \\d+: (.*)\\.\\n/.exec(u)[1].match(/\\b[CN]\\d+\\b/g);return {people:ids.map(id=>({id,card:'CARD',past:{text:'P',from:['M1']},memories:[],old:{},problems:[]}))}};await runFresh(story,2);$('#dlg').close()}''')
+        fid=A.evaluate('story.id');A.evaluate(S);B.evaluate(S);ok('fresh story up',fid!=oid and len([k for k in files if k.startswith('stories/')])==k0+1);ok('original file untouched',files['stories/'+oid+'.json']==before)
+        q='id=>{const s=loadStory(id);return s&&JSON.stringify([s.summary,s.past,s.renewed,s.characters,s.messages.length])}';ok('arrives complete',B.evaluate(q,fid)==A.evaluate(q,fid) and 'FRESHSUM' in (B.evaluate(q,fid) or ''))
+        for g in (A,B):g.evaluate('([f,o])=>{openStory(o);removeStory(f);const c=readJSON(K.cloudState,{});if(c[f]){c[f].gone=true;store.set(K.cloudState,JSON.stringify(c))}}',[fid,oid])
+        A.evaluate(S);B.evaluate(S)
     # lost answer
     mode['v']='lost';A.evaluate('async()=>{await say("L");await idle()}');x=A.evaluate(S);ok('lost shown',x.startswith('bad'),x);mode['v']='ok';A.evaluate('async()=>{await say("L2");await idle()}');A.evaluate(S);ok('no false conflict',not A.evaluate("()=>$('#dlg').open") and A.evaluate('cloudNote.state')=='ok',A.evaluate('cloudNote'))
     B.evaluate(S)
