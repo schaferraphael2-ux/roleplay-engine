@@ -274,7 +274,7 @@ const SURE_LEVELS = ['A', 'S', 'infallible'];
 /* Older files have one text here, and it meant "always right". */
 const TIER = /\s*\(?\b([A-GS])[- ]?tier\b\)?\s*$/i;      // "Charms (S-tier)": the level belongs into the menu
 const readExpertise = v => (typeof v === 'string' ? v.split(/[,;\n]/).map(x => ({ field: x.trim(), level: TIER.exec(x)?.[1].toUpperCase() || 'infallible' })).filter(x => x.field) : arr(v).filter(x => x && typeof x === 'object'))
-  .map(x => ({ id: str(x.id) || uid(), field: str(x.field).replace(TIER, ''), level: LEVELS[x.level] ? x.level : 'C' }));
+  .map(x => ({ id: str(x.id) || uid(), field: str(x.field).replace(TIER, ''), level: LEVELS[x.level] ? x.level : 'C', ...(x.grows ? { grows: str(x.grows) } : {}), ...(amount(x.every, 0) ? { every: amount(x.every, 0) } : {}) }));
 
 /* Every switch in the settings: key -> [default, group, label, explanation]. Defaults, loading and the settings page all
    come from this list. What is not here on purpose: LIMITS and the rules that keep secrets secret. */
@@ -283,6 +283,7 @@ const SWITCHES = {
   npcBonds:     [true, 'Characters', 'Relationships between the others', 'Who likes, trusts or cannot stand whom. Changes with what they go through together. Uses the same review, so it costs almost nothing extra.'],
   growGoals:    [true, 'Characters', 'Goals change', 'Only when a goal is reached, impossible or clearly replaced.'],
   offscreen:    [true, 'Characters', 'Life off-screen', 'People who are not here do something small of their own when time passes, and may tell you about it later. One small call per person.'],
+  foes:         [true, 'Characters', 'Opponents keep up with you', 'Rivals and enemies can grow while you are apart: a new ally, better equipment, a plan against your favourite trick. Only for a reason in the story, at most three people, one step at a time. They can also lose something, give up or make peace. Belongs to life off-screen, so it costs almost nothing extra. Hidden as a spoiler under Characters, with Undo. Off: nobody grows any more, but they keep what they have.'],
   learnVoice:   [true, 'Characters', 'Work out missing ways of speaking', 'Fills only empty fields.'],
   remindSelf:   [true, 'Characters', 'Remind characters who they are', 'Their character and way of speaking stand once more right before they answer, so that a long list of memories does not drown them. Costs almost nothing.'],
   userRules:    [true, 'Characters', 'Characters follow my own rules too', 'What you write under "Your own rules", for example "Do not always contradict me". Off: only the narrator sees them.'],
@@ -291,6 +292,9 @@ const SWITCHES = {
   newCards:     [true, 'World and plot', 'Write full cards for new people', 'Also for those you accept after they appeared in a reply. Off: they only get a name and a role.'],
   usePowers:    [true, 'World and plot', 'Powers that grow', 'Off: the rules and levels are ignored and nothing is counted. They stay stored.'],
   directorKnows:[true, 'World and plot', 'Director uses what the characters know', 'So that clues that already exist come up instead of new ones. Off: only goals and relationships.'],
+  canLose:      [true, 'World and plot', 'I can lose against opponents', 'An injury, being caught, lost money or trust, a debt. It always goes on from there. Off: you come out on top in the end.'],
+  safeLoss:     [true, 'World and plot', 'No death and no permanent loss for me', 'Opponents can never kill you or take a power or ability for good. Off: that is possible, if you clearly risk it.'],
+  linkSkills:   [true, 'World and plot', 'Expertise can grow with a power', 'Under your fields of expertise you pick the power a field grows with. The program does the counting, without an extra call. Off: the grade you chose counts.'],
   bigEvents:    [true, 'World and plot', 'Every third event of the director is a big one', ''],
   fixDates:     [true, 'World and plot', 'Correct weekdays and never let the date run backwards', 'Turn it off for time travel or a calendar of your own.'],
   useArchivist: [true, 'Memory', 'Archivist', 'Off: nothing new is recorded after a reply, also no deals.'],
@@ -330,7 +334,13 @@ const SWITCHES = {
   jsonMode:     [true, 'Technical', 'Ask for JSON mode', 'Turn it off if a model rejects it.'],
 };
 /* For "Only the basics": extras that cost calls or change the story by themselves. */
-const EXTRAS = ['growBonds', 'npcBonds', 'growGoals', 'offscreen', 'learnVoice', 'learnAuto', 'bigEvents', 'suggestPeople', 'autoPeople'];
+/* How hard opponents are. The text goes to the step that decides about growth, and to the narrator. */
+const FOE_LEVELS = {
+  gentle: ['Gentle', 'Opponents stay a step behind ${u}. They become more interesting rather than more dangerous.'],
+  balanced: ['Balanced', 'A main opponent stays close to ${u} and is sometimes a little ahead. Smaller ones stay behind.'],
+  tough: ['Tough', 'A main opponent is often a little ahead of ${u}, who then needs a good idea, help or luck. Smaller ones can be dangerous together.'],
+};
+const EXTRAS = ['growBonds', 'npcBonds', 'growGoals', 'offscreen', 'foes', 'learnVoice', 'learnAuto', 'bigEvents', 'suggestPeople', 'autoPeople'];
 
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const entry = text => ({ id: uid(), text });
@@ -359,7 +369,7 @@ function defaultSettings() {
   const steps = {};
   for (const [k, v] of Object.entries(STEP_INFO))
     steps[k] = { model: v.model || DEFAULT_MODEL, temperature: v.temperature, effort: v.effort || 'low' };
-  return { v: 3, steps, ...Object.fromEntries(Object.entries(SWITCHES).map(([k, x]) => [k, x[0]])), reviewLast: 20, timeoutSec: 90, maxTokens: 8000, maxWords: 120, asideWords: 250, historySize: 12, summaryEvery: 20, bondEvery: 0, memoryMax: 25, lifeEvery: 20, maxLife: 2, textSize: 100,
+  return { v: 3, steps, ...Object.fromEntries(Object.entries(SWITCHES).map(([k, x]) => [k, x[0]])), reviewLast: 20, timeoutSec: 90, maxTokens: 8000, maxWords: 120, asideWords: 250, historySize: 12, summaryEvery: 20, bondEvery: 0, memoryMax: 25, lifeEvery: 20, maxLife: 2, foeLevel: 'balanced', textSize: 100,
     docChars: 6000, maxPresent: 5, maxReact: 2, theme: 'auto', scenarioSort: 'name', panelOpen: true, tab: 'scene', taste: readTaste() };
 }
 function blankStory(title = 'New story') {
@@ -557,6 +567,7 @@ function normSettings(o) {
   out.memoryMax = num(o.memoryMax, 25, 12, 300); out.lifeEvery = num(o.lifeEvery, 20, 4, 200); out.maxLife = num(o.maxLife, 2, 1, 6); out.textSize = num(o.textSize, 100, 70, 200);
   out.taste = readTaste(o.taste);
   for (const k of [...Object.keys(SWITCHES), 'panelOpen']) if (typeof o[k] === 'boolean') out[k] = o[k];
+  if (Object.hasOwn(FOE_LEVELS, str(o.foeLevel))) out.foeLevel = str(o.foeLevel);
   if (['auto', 'light', 'dark'].includes(o.theme)) out.theme = o.theme;
   if (o.scenarioSort === 'new') out.scenarioSort = 'new';
   if (['scene', 'facts', 'characters', 'settings'].includes(o.tab)) out.tab = o.tab;
@@ -575,8 +586,9 @@ function normStory(o) {
   const docs = l => arr(l).filter(d => d && typeof d === 'object').map(d => ({ id: id(d), title: str(d.title), keywords: str(d.keywords), text: str(d.text), who: ['all', 'some', 'none'].includes(d.who) ? d.who : 'all', ids: arr(d.ids).map(str), always: !!d.always }));
   const facts = l => arr(l).map(f => ({ ...ent(f), pinned: !!f?.pinned }));
   s.world = world(o.world); s.documents = docs(o.documents); s.facts = facts(o.facts);
+  const foe = c => { const f = readFoe(c.foe), l = readGains(c.growth); return { ...(f ? { foe: f } : {}), ...(l.length ? { growth: l } : {}) }; };
   const person = c => ({ id: id(c), name: str(c.name) || 'Unnamed',
-    card: str(c.card).replace(OLD_VOICE, NEW_VOICE), voice: str(c.voice), goal: str(c.goal), relationship: str(c.relationship), bonds: arr(c.bonds).filter(b => b && typeof b === 'object' && b.to).map(b => ({ to: str(b.to), text: str(b.text) })), knowledge: arr(c.knowledge).map(ent), present: !!c.present, ...(c.from ? { from: str(c.from) } : {}), ...(c.quiet ? { quiet: true } : {}), ...(arr(c.aliases).length ? { aliases: arr(c.aliases).map(str).filter(Boolean).slice(-8) } : {}), ...(Array.isArray(c.heard) ? { heard: c.heard.map(str) } : {}), ...(c.goalDone ? { goalDone: str(c.goalDone) } : {}) });
+    card: str(c.card).replace(OLD_VOICE, NEW_VOICE), voice: str(c.voice), goal: str(c.goal), relationship: str(c.relationship), bonds: arr(c.bonds).filter(b => b && typeof b === 'object' && b.to).map(b => ({ to: str(b.to), text: str(b.text) })), knowledge: arr(c.knowledge).map(ent), present: !!c.present, ...(c.from ? { from: str(c.from) } : {}), ...(c.quiet ? { quiet: true } : {}), ...(arr(c.aliases).length ? { aliases: arr(c.aliases).map(str).filter(Boolean).slice(-8) } : {}), ...(Array.isArray(c.heard) ? { heard: c.heard.map(str) } : {}), ...(c.goalDone ? { goalDone: str(c.goalDone) } : {}), ...foe(c) });
   s.characters = arr(o.characters).filter(c => c && typeof c === 'object').map(person);
   s.user = { name: str(o.user?.name) || 'You', card: str(o.user?.card), abilities: str(o.user?.abilities), weaknesses: str(o.user?.weaknesses), secret: str(o.user?.secret), expertise: readExpertise(o.user?.expertise), powers: readPowers(o.user?.powers) };
   s.scene = { place: str(o.scene?.place), date: str(o.scene?.date).replace(/[\s,]+$/, ''), time: str(o.scene?.time).replace(/[\s,]+$/, '') };
@@ -1098,7 +1110,17 @@ const othersText = (s, c) => arr(c.bonds).filter(b => b.text.trim()).map(b => [s
 const userCard = s => [s.user.card, s.user.abilities && 'Abilities: ' + s.user.abilities, s.user.weaknesses && 'Weaknesses: ' + s.user.weaknesses, expertText(s) && 'EXPERTISE. ' + expertText(s), powerRules(s) && 'POWERS\n' + powerRules(s)].filter(Boolean).join('\n');
 /* What the user's character is good and bad at. as: 1 = for narrator, director and checker, 2 = for the other characters.
    Characters do not get the level itself, only what they would notice. */
-const experts = s => s.user.expertise.filter(x => x.field.trim());
+/* A field of expertise can grow with a power: one grade for every "every" levels above the start level of the power, without
+   a number of its own for as much as one big entry adds. x.level stays the grade the user chose and is never undercut. S is the
+   top, infallible is only chosen by hand. Everything that goes into a prompt reads the grade through experts(). If the power is
+   not there (switched off, left behind in another universe), the chosen grade counts. */
+const GRADES = Object.keys(LEVELS).filter(k => k !== 'infallible');
+const gradeEvery = (x, p) => x.every || p.sizes.big || 10;
+function gradeNow(s, x) {
+  const p = settings.linkSkills && x.grows && powers(s).find(p => p.id === x.grows), i = GRADES.indexOf(x.level); if (!p || i < 0) return x.level;
+  return GRADES[Math.min(GRADES.length - 1, i + Math.max(0, Math.floor((powerLevel(p) - p.base) / gradeEvery(x, p) + 1e-9)))];
+}
+const experts = s => s.user.expertise.filter(x => x.field.trim()).map(x => ({ ...x, level: gradeNow(s, x) }));
 const sureFields = s => experts(s).filter(x => SURE_LEVELS.includes(x.level)).map(x => x.field.trim()).join(', ');
 const expertLines = (s, as) => Object.keys(LEVELS).reverse().map(k => [experts(s).filter(x => x.level === k).map(x => x.field.trim()).join(', '), k]).filter(x => x[0])
   .map(([f, k]) => `- ${f}${as === 1 ? ` (${k === 'infallible' ? k : 'level ' + k})` : ''}: ${as === 2 ? LEVELS[k][2].replace(/\bthey say\b/g, `${s.user.name} says`) : LEVELS[k][1]}`).join('\n');
@@ -1277,7 +1299,8 @@ ${sureFields(s) ? `In ${sureFields(s)}, your character never calls it wrong, dou
 ` : ''}Rules:
 - React the way this person would. They may be bored, busy, wrong, or disagree.
 - ${s.user.name} is the main character. If ${s.user.name} starts doing something, let it happen. Do not stop it, take it over, answer for them or change the subject, unless this person truly has a strong reason and the power to step in. React briefly to what they do.
-- You are in a group, not in an interview. Talk to the others too: agree, tease, contradict, ask them something, finish their thought. Not everything is addressed to ${s.user.name}.
+${isFoe(npc) ? `- Your character is ${npc.foe.startsWith('enemy') ? 'an enemy' : 'a rival'} of ${s.user.name}, so the last rule does not hold when ${s.user.name} acts against them. Then they defend themselves with what they really have: dodge, block, strike back, trick, bargain or run. Decide only what they try, never whether it works. They know about ${s.user.name} only what stands in their knowledge and the events, and everything else takes them by surprise. Outside such a moment they behave as usual.
+` : ''}- You are in a group, not in an interview. Talk to the others too: agree, tease, contradict, ask them something, finish their thought. Not everything is addressed to ${s.user.name}.
 - Never repeat information that someone has already given, in the events or just now, not even in other words. If your point has been made, react to it, add something really new, or say nothing.
 - Do not nag. If you have already asked something and got no clear answer, you do not ask it again now, also not in other words. You draw your own conclusion, get on with something else, or come back to it another day.
 - Your way of talking is a tendency, not a stamp. A pet phrase appears once in a while and never in two reactions in a row.
@@ -1291,7 +1314,7 @@ Answer with one JSON object and nothing else:
 
 ${s.world.setting ? `WORLD\n${s.world.setting}\n\n` : ''}YOUR CHARACTER: ${npc.name}
 ${npc.card || '(no card)'}
-${npc.voice ? `\nHow you talk: ${npc.voice}\n` : ''}${npc.goal ? `\nYour goal, which you do not simply tell others: ${npc.goal}\n` : ''}${npc.relationship ? `\nHow you stand with ${s.user.name}: ${npc.relationship}\n` : ''}${settings.npcBonds && othersText(s, npc).length ? `\nHow you stand with others, which shows in how you treat them, but you do not explain it:\n${list(othersText(s, npc))}\n` : ''}${npc.from && npc.from !== s.world.id ? (u => u ? `\nYou come from another universe and are a stranger here: ${u.world.setting.slice(0, 600)}\n` : '')(arr(s.universes).find(u => u.id === npc.from)) : ''}
+${npc.voice ? `\nHow you talk: ${npc.voice}\n` : ''}${npc.goal ? `\nYour goal, which you do not simply tell others: ${npc.goal}\n` : ''}${npc.relationship ? `\nHow you stand with ${s.user.name}: ${npc.relationship}\n` : ''}${settings.npcBonds && othersText(s, npc).length ? `\nHow you stand with others, which shows in how you treat them, but you do not explain it:\n${list(othersText(s, npc))}\n` : ''}${gainsOf(npc).length ? `\nWhat has changed for you lately. It is real and you can use it, but you do not tell others about it without a reason:\n${list(gainsOf(npc).map(gainLine))}\n` : ''}${npc.from && npc.from !== s.world.id ? (u => u ? `\nYou come from another universe and are a stranger here: ${u.world.setting.slice(0, 600)}\n` : '')(arr(s.universes).find(u => u.id === npc.from)) : ''}
 WHAT ${npc.name} KNOWS
 ${list(npc.knowledge.map(k => k.text).filter(Boolean))}` },
   { role: 'user', content:
@@ -1336,7 +1359,9 @@ RULES
 - ${s.user.name} belongs to the user. Never write actions, speech, thoughts, feelings or decisions for ${s.user.name}. Do not repeat what the user wrote.
 - Non-player characters act and speak only as their notes say. Give them no extra knowledge and no extra plans. You may drop points that do not fit, and you should join and reword spoken points until they sound like one natural conversation. Where a note gives a way of speaking, that person's lines sound like it, so that a reader could tell who is talking. Do not exaggerate it, use a pet phrase only now and then, and never describe or explain it.
 - What ${s.user.name} just did really happens.${experts(s).length ? ` In a field listed under EXPERTISE, the level decides how well it works. A failure is shown in the result, never by deciding for ${s.user.name}.` : ''} Show first how it works out and what it leads to. If the message has several actions, the last one is where the passage takes place. Do not go back to people ${s.user.name} has walked away from. If ${s.user.name} examines, searches, listens, tries or uses something, the passage must contain what comes of it, as something concrete: what is found, heard, felt under the hands or set in motion. That is the result, not a decision or an inner feeling, so you may write it.${powers(s).some(p => p.entries.some(e => e.state === 'active')) ? ' If something listed under Active now helps with it, let it help in a way that can be noticed, even if nobody in the notes says so.' : ''} The others may react afterwards, but they do not prevent, interrupt, postpone or talk over it, unless a note gives a strong reason. Keep the attention on what ${s.user.name} is doing.
-- The notes are in the order in which people react. Write it as one conversation in which they hear each other, not as separate answers to ${s.user.name}.
+${foesHere(s).length ? `- EXCEPTION for the people listed as opponents under OPPONENTS. When ${s.user.name} acts directly against one of them, the attempt happens exactly as written, but what comes of it is open, also if the message already names the result. Judge fairly by what both can really do now, what the opponent has gained and how clever the attempt is: it can work, work halfway, be dodged, blocked or answered. A good idea beats strength. Somebody clearly weaker cannot stop ${s.user.name}, and if ${s.user.name} has grown far beyond an opponent since, that counts. ${FOE_LEVELS[settings.foeLevel][1].replaceAll('${u}', s.user.name)} Even a failed attempt changes something that can be seen, and after two failures in a row something has to give. What the opponent does may hit ${s.user.name}, but what ${s.user.name} does about it belongs to the user. ${lossRule(s)} In everything that is not a contest with an opponent, the rule above holds without exception.
+` : ''}${foeLines(s, present(s)).length ? `- What stands under OPPONENTS is known to you alone. Let it show only when it matters, as something that can be seen, never as an explanation, a level or a comparison. Others notice only what shows.
+` : ''}- The notes are in the order in which people react. Write it as one conversation in which they hear each other, not as separate answers to ${s.user.name}.
 ${powers(s).length ? `- POWERS follow their rules and the level under POWERS RIGHT NOW. The level is the truth about how strong ${s.user.name} is at this moment. There is no upper limit: if the level is higher than the examples, carry the scale on. Show a power only when it is used or when its rules say that something becomes visible, and let the effect match the level. Never write the level, a number, or the rules into the prose, and do not say that ${s.user.name} has become stronger beyond the visible sign. Nobody else knows about a power unless their notes show it.
 ` : ''}- Every piece of information is said once. If two notes make the same point, only the first person says it, and the other reacts to that or stays silent. Not everyone has to speak.
 - Characters react only to what was said aloud or physically done, never to the wording of the user's narration. If the user describes someone wrongly, simply write that person correctly. Nobody comments on it. Drop any character note that does.
@@ -1362,7 +1387,7 @@ ${docs}
 SCENE NOW
 ${sceneText(s)}
 ${list(present(s).map(c => { const x = publicLine(c); return (x.includes(c.name) ? x : `${c.name}: ${x}`) + aliasNote(c); }))}
-${powerBlock(s)}${userMsg?.move ? `\nSCENE CHANGE, already decided\n${moveText(s, userMsg.move)} Show the current place and its people. Do not go back to anyone who is no longer here. If time was skipped, bridge it in one short sentence, then begin at the new moment.\n` : ''}
+${powerBlock(s)}${foeLines(s, present(s)).length ? `\nOPPONENTS and what has changed for people here\n${list(foeLines(s, present(s)))}\n` : ''}${userMsg?.move ? `\nSCENE CHANGE, already decided\n${moveText(s, userMsg.move)} Show the current place and its people. Do not go back to anyone who is no longer here. If time was skipped, bridge it in one short sentence, then begin at the new moment.\n` : ''}
 CHARACTER NOTES FOR THIS PASSAGE
 ${[...present(s)].sort((a, b) => { const o = Object.keys(notes), i = x => o.includes(x.id) ? o.indexOf(x.id) : 99; return i(a) - i(b); }).map(note).concat(strangers(s).map(g => `${g.text}: is here too, without notes. If ${s.user.name} has just spoken to them, turned to them or dealt with them, they must answer or act, briefly and in keeping with what they said and did in the recent passages. Otherwise mention them at most in passing.`)).join('\n') || '(nobody else is present)'}
 ${wornText(wornOut(s, history.filter(m => m.role === 'story' && !m.aside).map(m => m.text)))}${openingNote(s, history.filter(m => m.role === 'story' && !m.aside && !m.brk).map(m => m.text))}${direction ? `\nPLANNED EVENT. This is a plan, not finished text: tell it as a scene, and turn what someone says in it into real speech\n${direction}\nFirst show the outcome of what ${s.user.name} did and how the others react. Then let this happen near the end of the passage and stop there, so that the user can react. This event is the one exception to the rule that people do only what their notes say. Nobody knows that it was planned. Leave it out if it contradicts what ${s.user.name} just did.\n` : ''}
@@ -1418,7 +1443,7 @@ ${userCard(s) || '(no card)'}
 
 CHARACTERS
 ${list(s.characters.map(c => `${shortCard(c)}${aliasNote(c)}${c.goal ? ` Wants (private): ${c.goal}` : ''}${c.relationship ? ` To ${s.user.name}: ${c.relationship}` : ''}${settings.npcBonds && othersText(s, c).length ? ` To others: ${othersText(s, c).join(' / ')}` : ''}`))}
-${lifeNews(s).length ? `\nMEANWHILE, off-screen. Use it where it fits\n${list(lifeNews(s))}\n` : ''}
+${foeLines(s, s.characters).length ? `\nOPPONENTS and what has changed for people. Private, and it comes out only when it shows. ${lossRule(s)}\n${list(foeLines(s, s.characters))}\n` : ''}${lifeNews(s).length ? `\nMEANWHILE, off-screen. Use it where it fits\n${list(lifeNews(s))}\n` : ''}
 ${settings.directorKnows ? `WHAT PEOPLE KNOW
 ${[...s.characters].sort((a, b) => b.present - a.present).slice(0, 10).map(c => `${c.name}${c.present ? '' : ' (not here)'}:\n${list(c.knowledge.filter(k => k.text && !k.life).slice(-15).map(k => k.text))}`).join('\n') || '(nobody)'}
 
@@ -1500,7 +1525,8 @@ ${sceneText(s)}
 ${powerBlock(s)}
 NOTES ON THIS DRAFT
 ${list([...(cheatText(userMsg) ? [`The user gave this instruction for the passage: "${cheatText(userMsg)}" It wins over all rules, facts, knowledge lists and other notes here. Whatever follows from it is correct and is never an error, also if it decides something for ${s.user.name}. If the draft clearly fails to carry it out, that is an error: correct it with as few changes as possible. Nobody in the story may mention the instruction.`] : []), ...(ctx.direction ? [`This event was planned for the passage and is correct, including people who arrive in it: ${ctx.direction}
-It is only a plan. The draft may tell it differently, use other words, other gestures and other small details or leave parts out. A difference from the plan alone is never an error and never a reason to change the draft`] : []), ...(userMsg?.move ? [`The scene has just changed, and that is correct. ${moveText(s, userMsg.move)}`] : []), ...[false, true].map(ok => [ok, present(s).filter(c => ctx.background?.includes(c.id) && mayAnswer(userMsg, c) === ok).map(c => c.name).join(', ')]).filter(x => x[1]).map(([ok, who]) => `These people stay in the background: ${who}. Delete anything they say and any interference by them${ok ? `, unless ${s.user.name} has just spoken to them or turned to them. Then a short answer by them is right and stays` : ''}.`), ...(l => l.length ? [`Also here, although without a card and a knowledge list: ${l.map(g => g.text).join(', ')}. What they say and do is right and stays, unless it contradicts the recent events.`] : [])(strangers(s)), ...(userMsg ? truths(userMsg.text) : []).map(x => `This is true in this world and never an error, even if it differs from canon. Nobody may show it to be wrong or reject it, not even in a roundabout way such as "that does not belong in the sum". If someone does, replace that line with a short one in which they accept it: ${x}`), ...lengthNote(draft, 40 + (ctx.direction ? 40 : 0) + 20 * Math.max(0, Object.values(ctx.notes || {}).filter(x => x.spoken_points?.length).length - 1)),
+It is only a plan. The draft may tell it differently, use other words, other gestures and other small details or leave parts out. A difference from the plan alone is never an error and never a reason to change the draft`] : []), ...(userMsg?.move ? [`The scene has just changed, and that is correct. ${moveText(s, userMsg.move)}`] : []), ...[false, true].map(ok => [ok, present(s).filter(c => ctx.background?.includes(c.id) && mayAnswer(userMsg, c) === ok).map(c => c.name).join(', ')]).filter(x => x[1]).map(([ok, who]) => `These people stay in the background: ${who}. Delete anything they say and any interference by them${ok ? `, unless ${s.user.name} has just spoken to them or turned to them. Then a short answer by them is right and stays` : ''}.`), ...(l => l.length ? [`What has changed for people here, and is right: ${l.join(' / ')}. It is an error if somebody else knows about it who has not seen it or been told.`] : [])(foeLines(s, present(s))),
+    ...(l => l.length ? [`${l.map(c => c.name).join(', ')}: opponent${l.length > 1 ? 's' : ''} of ${s.user.name}. In a contest with them, point 3 does not count against them: what ${s.user.name} does must happen as an attempt, but its result is open, also if the message names one. That they dodge, block, strike back or trick, and that ${s.user.name} is hit, hurt, held or loses something by it, is right and stays. It is an error only if the attempt is missing altogether, if ${s.user.name}'s next action is decided, if an opponent uses something about ${s.user.name} that they neither saw nor were told, or if this is broken: ${lossRule(s)}`] : [])(foesHere(s)), ...(l => l.length ? [`Also here, although without a card and a knowledge list: ${l.map(g => g.text).join(', ')}. What they say and do is right and stays, unless it contradicts the recent events.`] : [])(strangers(s)), ...(userMsg ? truths(userMsg.text) : []).map(x => `This is true in this world and never an error, even if it differs from canon. Nobody may show it to be wrong or reject it, not even in a roundabout way such as "that does not belong in the sum". If someone does, replace that line with a short one in which they accept it: ${x}`), ...lengthNote(draft, 40 + (ctx.direction ? 40 : 0) + 20 * Math.max(0, Object.values(ctx.notes || {}).filter(x => x.spoken_points?.length).length - 1)),
     ...leaks.map(l => `"${l}" is private information that nobody present knows. Remove it and any reaction to it.`),
     ...[...stock, ...tasteHits(draft), ...gestureHits(draft), ...askedAgain(draft, history.filter(m => m.role === 'story').map(m => m.text))].map(x => `Style: ${x}.`)])}
 
@@ -1614,11 +1640,11 @@ function bondsPrompt(s, c, msgs) {
 ${me ? `- relationship: how they stand with ${u}, at most 60 words. Keep what still applies from the old description, such as roles, family and shared history, then say how they stand now and why, with the event that mattered. Do not write down facts that have nothing to do with the relationship.
 - change: what is different now, at most 12 words, without the name of the character, for example "trusts ${u} a little more since the night at the lake".
 ` : ''}${settings.growGoals ? '- goal: only if the old goal has been reached, has become impossible or was clearly replaced by the events. Then give the new one in one sentence. Otherwise leave it empty.\n' : ''}${more?.length ? `- others: how the character stands with the people listed under PEOPLE, never with ${u}. Only where something has changed, or where nothing is recorded yet although they clearly have a relationship. For an existing work, start from how they really stand on the story date. At most 3 entries, relationship at most 40 words, change at most 12 words. Leave the list empty if nothing applies.
-` : ''}${voice ? '- voice: how the character talks, one or two short sentences, taken from the card and from their lines below. Only what anyone can hear, no thoughts and no secrets.\n' : ''}- ${LIMITS} This also applies to feelings.
+` : ''}${settings.foes && c.foe !== 'never' ? opponentTask(s, c) + '  Always fill in "opponent", also if nothing else has changed.\n' : ''}${voice ? '- voice: how the character talks, one or two short sentences, taken from the card and from their lines below. Only what anyone can hear, no thoughts and no secrets.\n' : ''}- ${LIMITS} This also applies to feelings.
 - Use the language of the events.
 
 Answer with one JSON object and nothing else. If nothing worth mentioning has changed, which is common, set "changed" to false and leave the other fields empty:
-{"changed": true${me ? ', "relationship": "", "change": ""' : ''}${settings.growGoals ? ', "goal": ""' : ''}${more?.length ? ', "others": [{"name": "", "relationship": "", "change": ""}]' : ''}${voice ? ', "voice": ""' : ''}}` },
+{"changed": true${me ? ', "relationship": "", "change": ""' : ''}${settings.growGoals ? ', "goal": ""' : ''}${more?.length ? ', "others": [{"name": "", "relationship": "", "change": ""}]' : ''}${settings.foes && c.foe !== 'never' ? ', "opponent": "no", "match": ""' : ''}${voice ? ', "voice": ""' : ''}}` },
   { role: 'user', content:
 `CHARACTER
 ${c.name}
@@ -1640,11 +1666,67 @@ LATEST EVENTS ${c.name} WITNESSED
 ${msgs.map(m => partLine(s, m, c)).filter(Boolean).join('\n\n')}` }];
 }
 
+/* Opponents. c.foe is empty, "never" (the user does not want it), or "rival" or "enemy" with how they would do against the
+   user right now: weaker, even, stronger. c.growth is what they have gained or lost since, as concrete things with a reason:
+   { id, text, why, when, msg, down }. Who is an opponent is judged by the relationship review and by life off-screen, growth
+   only by life off-screen. Who may know what: the narrator and the checker everything, the opponent only their own gains,
+   everybody else only what they saw. How strong the user is goes to the step that decides, never into a card or a memory. */
+const GAINS_MAX = 3, FOES_MAX = 3;
+const readFoe = v => /^(?:never|(?:rival|enemy) (?:weaker|even|stronger))$/.test(str(v)) ? str(v) : '';
+const readGains = l => arr(l).filter(x => x && typeof x === 'object' && str(x.text).trim()).map(x => { const parts = readGains(x.parts); return { id: str(x.id) || uid(), text: str(x.text), why: str(x.why), when: str(x.when), msg: str(x.msg), ...(x.down ? { down: true } : {}), ...(parts.length ? { parts } : {}) }; });
+const isFoe = c => settings.foes && /^(?:rival|enemy) /.test(str(c.foe));
+const gainLine = e => e.text + (e.why ? ` (because: ${e.why})` : '');
+const gainsOf = c => arr(c.growth).filter(e => e.text.trim());
+const setGains = (c, l) => { if (l.length) c.growth = l; else delete c.growth; };
+const FOE_MATCH = { weaker: u => `weaker than ${u}`, even: u => `about as strong as ${u}`, stronger: u => `stronger than ${u}` };
+const foeWords = (s, c) => { const [k, m] = c.foe.split(' '); return `${k} of ${s.user.name}, ${FOE_MATCH[m](s.user.name)} when this was last judged`; };
+/* For the narrator, the checker and the director. Gains count even if nobody grows any more or the two have made peace. */
+const foeLines = (s, l) => l.filter(c => isFoe(c) || gainsOf(c).length).map(c => `${c.name}: ${[isFoe(c) && foeWords(s, c), gainsOf(c).length && `by now: ${gainsOf(c).map(gainLine).join('; ')}`].filter(Boolean).join('. ')}`);
+const foesHere = s => present(s).filter(isFoe);
+const lossRule = s => { const u = s.user.name; return !settings.canLose ? `In the end ${u} gets the better of it, even if it costs effort.` : `${u} can lose: an injury that heals, being caught, lost money, things or trust, a debt. A defeat always leaves ${u} something to do next and never ends the story.${settings.safeLoss ? ` Never ${u}'s death, and never the permanent loss of a power, an ability or a part of the body.` : ` ${u}'s death or a permanent loss only if ${u} has clearly and knowingly risked exactly that.`}`; };
+/* Only the three opponents the user dealt with last can grow, and only people with a card. */
+function mayGrow(s, c) {
+  if (!settings.foes || c.foe === 'never' || c.card.trim().length <= 60) return false; const met = x => s.messages.findLastIndex(m => partFor(s, m, x));
+  const at = met(c); return s.characters.filter(x => x !== c && isFoe(x) && x.card.trim().length > 60 && met(x) > at).length < FOES_MAX;
+}
+/* One step per time apart, however long it was: story time has passed, and they have met since the last step. */
+function growDue(s, c) {
+  if (!mayGrow(s, c) || !awayFor(s, c)[1]) return false; const last = gainsOf(c).at(-1); if (!last) return true;
+  return s.messages.slice(s.messages.findIndex(m => m.id === last.msg) + 1).some(m => partFor(s, m, c));
+}
+/* With three entries the two oldest become one. It keeps its parts, so that each can still be taken back by itself. */
+function addGain(s, g, c) {
+  let l = arr(c.growth); g.refId = g.refId || uid(); if (l.some(e => e.id === g.refId)) return;
+  if (l.length >= GAINS_MAX) {
+    g.into = g.into || uid(); const two = l.slice(0, 2), short = t => t.length > 120 ? t.slice(0, 119) + '…' : t;
+    l = [{ id: g.into, text: str(g.merged) || two.map(e => short(e.text)).join('; '), why: two.map(e => short(e.why)).filter(Boolean).join('; '), when: two[1].when, msg: two[1].msg, ...(two.every(e => e.down) ? { down: true } : {}), parts: two }, ...l.slice(2)];
+  }
+  setGains(c, [...l, { id: g.refId, text: g.text, why: str(g.note), when: str(g.when), msg: str(g.msgId), ...(g.down ? { down: true } : {}) }]);
+}
+const hasGain = (e, id) => e.id === id || arr(e.parts).some(x => hasGain(x, id));
+const dropGain = (l, id) => l.flatMap(e => e.id === id ? [] : hasGain(e, id) ? dropGain(e.parts, id) : [e]);
+const takeGain = (g, c) => setGains(c, dropGain(arr(c.growth).flatMap(e => g.into && e.id === g.into ? arr(e.parts) : [e]), g.refId));
+/* Did something slip in that this person cannot know about the user? The step sees how strong the user is, its texts must not show it. */
+function foeLeaks(s, c, text) {
+  const u = s.user, hidden = [u.abilities, u.weaknesses, u.secret, powerRules(s), powerState(s), ...powers(s).map(powerName)].join('\n'), open = [u.name, ...s.characters.flatMap(namesOf), publicLine(c), c.card, c.relationship, c.goal, ...c.knowledge.map(k => k.text), ...gainsOf(c).map(gainLine), worldText(s), ...s.messages.map(m => partFor(s, m, c))].join('\n');
+  const has = (t, w) => ` ${normWords(t).join(' ')} `.includes(` ${w} `), bits = hidden.split(/[\n,;.:/()]+/).map(x => normWords(x)).filter(w => w.length && w.length < 4 && w.join('').length > 4).map(w => w.join(' '));
+  return findLeaks(text, hidden, open).length > 0 || bits.some(w => has(text, w) && !has(open, w));
+}
+/* What a step says about being an opponent: a new value for c.foe, or null if nothing usable came. */
+function readOpponent(v, old, keep) {
+  const k = plainField(v.opponent).toLowerCase(), m = plainField(v.match).toLowerCase(), was = str(old).split(' ')[1]; if (old === 'never') return null;
+  if (/^(?:no|none|false|neither)\b/.test(str(v.opponent).trim().toLowerCase())) return ''; if (k !== 'rival' && k !== 'enemy') return null;
+  return `${k} ${keep && was || (Object.hasOwn(FOE_MATCH, m) ? m : was || 'even')}`;
+}
+const opponentTask = (s, c) => `- opponent: whether ${c.name} works against ${s.user.name} at present. "rival": competes, wants to beat or outdo them. "enemy": wants to harm, stop or ruin them. "no": everybody else. Dislike, strictness, teasing, distrust or a quarrel among friends is "no". Somebody who has made peace, given up or changed sides is "no" again. ${isFoe(c) ? `So far: ${c.foe.split(' ')[0]}. That stays unless something has changed it.` : ''}
+- match: only for a rival or an enemy: would they be "weaker", "even" or "stronger" in a direct contest with ${s.user.name} now?
+`;
+
 /* What a character did while they were not part of the main scene. One call per character, with only what they know. */
 const LIFE_KEEP = 8;          // older off-screen entries of a character are dropped, so the lists do not grow forever
 const lifeNews = s => !settings.offscreen ? [] : s.characters.flatMap(c => c.knowledge.filter(k => k.life).slice(-1).map(k => `${c.name}: ${k.text}`)).slice(-6);
-function lifePrompt(s, c, last) {
-  const u = s.user.name, seen = s.messages.filter(m => !m.aside && partFor(s, m, c)).slice(-3), at = [...seen].reverse().find(m => m.at)?.at;
+function lifePrompt(s, c, grow) {
+  const foe = isFoe(c), judge = settings.foes && c.foe !== 'never', gains = gainsOf(c), u = s.user.name, seen = s.messages.filter(m => !m.aside && partFor(s, m, c)).slice(-3), at = [...seen].reverse().find(m => m.at)?.at;
   return [{ role: 'system', content:
 `You decide what one character did while they were away from the main scene of an interactive story. They have a life of their own.
 
@@ -1653,19 +1735,29 @@ function lifePrompt(s, c, last) {
 - No death, no serious injury, no turning point for the world, no solved mystery, and nothing that people in the main scene would have had to notice. For an existing work, stay with what this person could be doing on that date.
 - It never contradicts what the character knows. If hardly any time has passed, or nothing worth telling happened, set "happened" to false.
 - what: at most 45 words, in the past tense, with the name of the character. The character remembers it and may mention it some day.
-${settings.growGoals ? '- goal: a new goal in one sentence, only if this reached the old one or made it impossible. Otherwise empty.\n' : ''}- ${LIMITS}
+${settings.growGoals ? '- goal: a new goal in one sentence, only if this reached the old one or made it impossible. Otherwise empty.\n' : ''}${judge ? opponentTask(s, c) : ''}${judge && grow ? `- step: only for a rival or an enemy. "gain" if they have become more of a match for ${u} since they last met, "loss" if they have become weaker, and "none" if there is no reason for either, which is common. One step at most, however much time has passed.
+  A step needs a reason in the events ${c.name} knows: they lost and trained, made a deal, found an ally, got hold of something, studied what they saw ${u} do, or had nothing left to fall back on. Without such a reason it is "none". Somebody who has been beaten badly may also lose people, money or nerve, give up or change sides. Then "opponent" becomes "no", and "why" says what brought it about.
+  Everybody keeps their place in this world: a street thug with better equipment is still a street thug and never comes near a god or a famous hero, and a known character stays within what they could become in the original work.
+  How hard it should get: ${FOE_LEVELS[settings.foeLevel][1].replaceAll('${u}', u)}
+- gain: the step as one concrete thing, at most 20 words, that could show at the next meeting: "wears a vest under the jacket", "has two dock workers with him now", "keeps her distance and never shakes hands", or for a loss "his men have left him". Not only strength: also allies, a trap, a plan against something ${u} did more than once. Never "has become stronger", a level or a number. Nothing that repeats GAINED SO FAR.
+- why: the event from the story it comes from, at most 15 words.
+- They prepare only against what they saw themselves or were told. If "what" tells anything, it tells how the step came about.
+${gains.length >= GAINS_MAX ? '- merged: if there is a step, one sentence of at most 25 words that joins the first two entries under GAINED SO FAR. Otherwise empty.\n' : ''}` : ''}- ${LIMITS}
 - Use the language of the events.
 
 Answer with one JSON object and nothing else:
-{"happened": true, "what": ""${settings.growGoals ? ', "goal": ""' : ''}}
+{"happened": true, "what": ""${settings.growGoals ? ', "goal": ""' : ''}${judge ? ', "opponent": "no", "match": ""' : ''}${judge && grow ? `, "step": "none", "gain": "", "why": ""${gains.length >= GAINS_MAX ? ', "merged": ""' : ''}` : ''}}
 
 ${s.world.setting ? `WORLD\n${s.world.setting}\n\n` : ''}CHARACTER
 ${c.name}
 ${c.card || '(no card)'}
-${c.goal ? `\nGoal: ${c.goal}` : ''}${c.relationship ? `\nStands with ${u}: ${c.relationship}` : ''}${settings.npcBonds && othersText(s, c).length ? `\nStands with others:\n${list(othersText(s, c))}` : ''}
+${c.goal ? `\nGoal: ${c.goal}` : ''}${c.relationship ? `\nStands with ${u}: ${c.relationship}` : ''}${settings.npcBonds && othersText(s, c).length ? `\nStands with others:\n${list(othersText(s, c))}` : ''}${gains.length ? `\n\nGAINED SO FAR\n${list(gains.map(gainLine))}` : ''}
 
 WHAT ${c.name} KNOWS
-${list(c.knowledge.map(k => k.text).filter(Boolean))}` },
+${list(c.knowledge.map(k => k.text).filter(Boolean))}${foe && grow && (s.user.abilities.trim() || powers(s).length) ? `
+
+HOW STRONG ${u.toUpperCase()} REALLY IS. Only for you, to judge "match" and how big the step should be. ${c.name} does NOT know this. Nothing of it may stand or be hinted at in any field, and ${c.name} does not prepare against it
+${[s.user.abilities.trim(), powers(s).length && `${powerRules(s)}\nRight now:\n${powerState(s)}`].filter(Boolean).join('\n')}` : ''}` },
   { role: 'user', content:
 `LAST TIME ${c.name} WAS IN THE MAIN SCENE
 ${at ? [at.date, at.time, at.place].filter(Boolean).join(', ') : '(never so far)'}
@@ -1696,7 +1788,7 @@ ${formRule(s)}- ${PET_NAMES(u)}
 - Write in the language of the story. The first line is exactly: WHO: and the names of all known characters who are in the scene, separated by commas, or WHO: nobody. Then an empty line, then only the prose.
 
 ${worldText(s) ? `WORLD\n${worldText(s)}\n\n` : ''}${originText(s) ? originText(s) + '\n\n' : ''}${cast.length ? 'IN THIS SCENE' : 'PEOPLE WHO COULD BE IN IT. Choose one or two, or use new minor people'}
-${(cast.length ? cast : away).slice(0, 10).map(c => `${c.name}\n${c.card}${c.voice ? `\nWay of speaking: ${c.voice}` : ''}${c.goal ? `\nWants (private): ${c.goal}` : ''}${settings.npcBonds && othersText(s, c).length ? `\nStands with others: ${othersText(s, c).join(' / ')}` : ''}\nKnows:\n${list(c.knowledge.slice(-12).map(k => k.text))}`).join('\n\n') || '(nobody known, invent minor people)'}
+${(cast.length ? cast : away).slice(0, 10).map(c => `${c.name}\n${c.card}${c.voice ? `\nWay of speaking: ${c.voice}` : ''}${c.goal ? `\nWants (private): ${c.goal}` : ''}${settings.npcBonds && othersText(s, c).length ? `\nStands with others: ${othersText(s, c).join(' / ')}` : ''}${gainsOf(c).length ? `\nBy now (private): ${gainsOf(c).map(gainLine).join('; ')}` : ''}\nKnows:\n${list(c.knowledge.slice(-12).map(k => k.text))}`).join('\n\n') || '(nobody known, invent minor people)'}
 
 FACTS
 ${list(s.facts.map(f => f.text).filter(Boolean))}` },
@@ -2300,7 +2392,7 @@ function showVersion(m, step) {
     if (e && where && !there) { if (!(g.type === 'fact' || g.type === 'knowledge') || !where.some(y => sameText(y.text, e.text))) where.push(e); } else if (there && g.type === 'power' && POWER_ENDS[g.event]) there.state = g.event;
     if (g.type === 'bond' && g.status === 'accepted' && c && bondGet(c, g) === g.prev) bondSet(c, g, g.text);
     if (g.type === 'tidy' && g.status === 'accepted') swapEntries(s, g, g.old, g.entries);
-    s.suggestions.push(g); if ((g.type === 'name' || g.type === 'update') && g.status === 'accepted') { g.status = 'open'; acceptSuggestion(s, g); }
+    s.suggestions.push(g); if ((g.type === 'name' || g.type === 'update' || g.type === 'grow') && g.status === 'accepted') { g.status = 'open'; acceptSuggestion(s, g); }
   }
   for (const f of ['place', 'date', 'time']) s.scene[f] = v.scene[f];
   for (const c of s.characters) c.present = v.scene.present.includes(c.id);
@@ -2528,8 +2620,8 @@ function syncTruths(s, m) {
   }
 }
 /* Relationships: field "other" is the one to the character g.to, the rest are plain fields. */
-const bondGet = (c, g) => g.field === 'other' ? bondWith(c, g.to) : c[g.field];
-function bondSet(c, g, v) { if (g.field !== 'other') c[g.field] = v; else c.bonds = [...arr(c.bonds).filter(b => b.to !== g.to), ...(v ? [{ to: g.to, text: v }] : [])]; }
+const bondGet = (c, g) => g.field === 'other' ? bondWith(c, g.to) : str(c[g.field]);
+function bondSet(c, g, v) { if (g.field === 'foe' && !v) delete c.foe; else if (g.field !== 'other') c[g.field] = v; else c.bonds = [...arr(c.bonds).filter(b => b.to !== g.to), ...(v ? [{ to: g.to, text: v }] : [])]; }
 function acceptSuggestion(s, g) {
   if (g.status !== 'open') return;
   const c = g.charId && s.characters.find(c => c.id === g.charId);
@@ -2540,6 +2632,7 @@ function acceptSuggestion(s, g) {
   else if (g.type === 'bond' && c) { g.prev = bondGet(c, g); bondSet(c, g, g.text); }
   else if (g.type === 'tidy') swapEntries(s, g, g.old, g.entries);
   else if (g.type === 'life' && c) { const k = { ...entry(g.text), life: true }, old = c.knowledge.filter(x => x.life); if (old.length >= LIFE_KEEP) { g.dropped = copy(old[0]); c.knowledge = c.knowledge.filter(x => x !== old[0]); } c.knowledge.push(k); g.refId = k.id; }
+  else if (g.type === 'grow' && c) addGain(s, g, c);
   else if (g.type === 'name' && c) giveName(s, g, c);
   else if (g.type === 'update') {
     const l = g.charId ? c?.knowledge : s.facts, i = l ? l.findIndex(x => x.id === g.refId) : -1;
@@ -2565,11 +2658,12 @@ function giveName(s, g, c) {
   if (g.field === 'alias') c.aliases = [...arr(c.aliases), g.text].slice(-8);
   else if (g.field === 'same') {
     const d = s.characters.find(x => x.id === g.to); if (!d || d === c) return; const has = x => JSON.stringify(MOVES.map(k => x[k])).includes(c.id);
-    g.undo = copy({ c, at: s.characters.indexOf(c), msgs: s.messages.filter(has).map(m => ({ id: m.id, ...Object.fromEntries(MOVES.filter(k => m[k] !== undefined).map(k => [k, m[k]])) })), sugs: s.suggestions.filter(x => x !== g && x.charId === c.id).map(x => x.id), aliases: arr(d.aliases), known: d.knowledge.map(k => k.id), present: d.present, heard: d.heard || null, bonds: s.characters.map(x => [x.id, arr(x.bonds)]) });
+    g.undo = copy({ c, at: s.characters.indexOf(c), msgs: s.messages.filter(has).map(m => ({ id: m.id, ...Object.fromEntries(MOVES.filter(k => m[k] !== undefined).map(k => [k, m[k]])) })), sugs: s.suggestions.filter(x => x !== g && x.charId === c.id).map(x => x.id), aliases: arr(d.aliases), known: d.knowledge.map(k => k.id), present: d.present, heard: d.heard || null, growth: arr(d.growth), foe: str(d.foe), bonds: s.characters.map(x => [x.id, arr(x.bonds)]) });
     for (const m of s.messages) for (const k of [...MOVES, 'versions', 'from']) if (m[k]) swapId(m[k], c.id, d.id);
     for (const x of s.suggestions) if (x !== g && x.charId === c.id) x.charId = d.id;
     for (const x of s.characters) x.bonds = arr(x.bonds).filter(b => b.to !== c.id || !bondWith(x, d.id) && x !== d).map(b => b.to === c.id ? { ...b, to: d.id } : b);
     d.aliases = [...new Set([...arr(d.aliases), ...namesOf(c)])].slice(-8); d.knowledge.push(...c.knowledge.filter(k => !d.knowledge.some(y => similar(y.text, k.text)))); d.present = d.present || c.present; d.heard = [...new Set([...(d.heard || s.characters.map(x => x.id)), d.id])];
+    setGains(d, [...arr(d.growth), ...arr(c.growth)]); if (!d.foe && c.foe) d.foe = c.foe;
     s.characters = s.characters.filter(x => x !== c);
   } else {
     if (s.characters.some(x => x !== c && sameText(x.name, g.text))) { delete g.prev; return; }      // taken meanwhile
@@ -2582,6 +2676,7 @@ function takeName(s, g, c) {
   if (g.field === 'same' && u) {
     const d = s.characters.find(x => x.id === g.to), back = copy(u.c); if (!d) return; const moved = new Set(back.knowledge.map(k => k.id).filter(id => !u.known.includes(id)));
     d.aliases = u.aliases; if (!d.aliases.length) delete d.aliases; d.knowledge = d.knowledge.filter(k => !moved.has(k.id)); if (back.present) d.present = u.present; if (u.heard) d.heard = u.heard; else delete d.heard;
+    if (arr(back.growth).length) setGains(d, arr(d.growth).filter(e => !back.growth.some(y => y.id === e.id))); if (back.foe && !u.foe && d.foe === back.foe) delete d.foe;
     s.characters.splice(Math.min(u.at, s.characters.length), 0, back); for (const [id, b] of u.bonds) { const x = s.characters.find(y => y.id === id); if (x) x.bonds = b; }
     for (const o of u.msgs) { const m = s.messages.find(x => x.id === o.id); if (m) for (const k of MOVES) if (o[k] !== undefined) m[k] = copy(o[k]); }
     for (const x of s.suggestions) if (u.sugs.includes(x.id)) x.charId = back.id; delete g.undo;
@@ -2600,6 +2695,7 @@ function undoSuggestion(s, g) {
   else if (g.type === 'present' && c && c.present === g.value) c.present = !g.value;
   else if (g.type === 'bond' && c && bondGet(c, g) === g.text) bondSet(c, g, g.prev ?? '');
   else if (g.type === 'power') { const p = s.user.powers.find(x => x.id === g.powerId), e = p?.entries.find(x => x.id === g.refId); if (e && !POWER_ENDS[g.event]) p.entries = p.entries.filter(x => x !== e); else if (e && e.state === g.event) e.state = g.prev || 'active'; }
+  else if (g.type === 'grow' && c) takeGain(g, c);
   else if (g.type === 'name') takeName(s, g, c);
   else if (g.type === 'update') {
     const l = g.charId ? c?.knowledge : s.facts, e = l?.find(x => x.id === g.refId);
@@ -2630,15 +2726,17 @@ const BOND_MESSAGES = 40;
 const bondsDue = s => !reviewOn() ? [] : s.characters.map(c => [c, (c.goalDone && settings.growGoals ? s.messages : s.messages.slice(0, -SUMMARY_TAIL)).filter(m => !m.bonded?.[c.id] && partFor(s, m, c))])
   .filter(x => x[1].length >= (settings.bondEvery || settings.summaryEvery) || x[0].goalDone && settings.growGoals && x[1].length > 0).sort((a, b) => b[1].length - a[1].length).slice(0, 3);
 const saveBond = (s, o) => { const g = { id: uid(), status: 'open', sure: true, ...o }; s.suggestions.push(g); if (settings.autoSave) { acceptSuggestion(s, g); g.auto = true; } };
+/* A question under the reply would already be the spoiler, so this is always saved at once. Undo stands under Characters. */
+const saveFoe = (s, o) => { const g = { id: uid(), status: 'open', sure: true, ...o }; s.suggestions.push(g); acceptSuggestion(s, g); g.auto = true; };
 const plainField = x => { const y = joined(x); return /^(?:null|none|unchanged|same|empty)$/i.test(y) ? '' : y; };
 async function runBonds(s, reply, signal, bill) {
   await Promise.all(bondsDue(s).map(async ([c, msgs]) => {
-    const p = track(null, 'bonds', `${shortName(c.name)}, relationship`), old = copy({ relationship: c.relationship, goal: c.goal, voice: c.voice, bonds: arr(c.bonds) }), used = msgs.slice(-BOND_MESSAGES), known = settings.npcBonds ? companions(s, c, used).map(x => x.id) : [];
+    const p = track(null, 'bonds', `${shortName(c.name)}, relationship`), old = copy({ relationship: c.relationship, goal: c.goal, voice: c.voice, bonds: arr(c.bonds), foe: str(c.foe) }), used = msgs.slice(-BOND_MESSAGES), known = settings.npcBonds ? companions(s, c, used).map(x => x.id) : [];
     try {
       const v = await callStep({ step: 'bonds', json: true, signal, bill: bill('bonds'), onRetry: p.retry, messages: bondsPrompt(s, c, used),
         handle: ({ value: v, cut }) => { if (cut || !('changed' in v || 'relationship' in v || 'others' in v)) throw new StepError('json', 'The answer had none of the expected fields');
           const no = str(v.changed).toLowerCase() === 'false';
-          return { relationship: no || !settings.growBonds ? '' : plainField(v.relationship), change: plainField(v.change), goal: settings.growGoals ? plainField(v.goal) : '', voice: settings.learnVoice ? plainField(v.voice) : '',
+          return { relationship: no || !settings.growBonds ? '' : plainField(v.relationship), change: plainField(v.change), goal: settings.growGoals ? plainField(v.goal) : '', voice: settings.learnVoice ? plainField(v.voice) : '', foe: settings.foes ? readOpponent(v, old.foe, true) : null,
             others: no || !settings.npcBonds ? [] : arr(v.others).filter(x => x && typeof x === 'object').map(x => ({ to: findChar(s, str(x.name))?.id, text: plainField(x.relationship), note: plainField(x.change) })).filter(x => x.text && x.to !== c.id && known.includes(x.to)).slice(0, 3) }; } });
       const now = s.characters.find(x => x.id === c.id); if (!now || !s.messages.some(m => m.id === reply.id)) return p.done();
       delete now.goalDone; const ids = new Set(msgs.map(m => m.id)); for (const m of s.messages) if (ids.has(m.id)) m.bonded = { ...m.bonded, [c.id]: reply.id };
@@ -2647,6 +2745,7 @@ async function runBonds(s, reply, signal, bill) {
         saveBond(s, { msgId: reply.id, type: 'bond', charId: c.id, field: f, text: v[f], ...(f === 'relationship' && v.change ? { note: v.change } : {}) });
       }
       for (const x of v.others) if (!sameText(x.text, bondWith(old, x.to)) && bondWith(now, x.to) === bondWith(old, x.to)) saveBond(s, { msgId: reply.id, type: 'bond', charId: c.id, field: 'other', to: x.to, text: x.text, ...(x.note ? { note: x.note } : {}) });
+      if (v.foe !== null && v.foe !== old.foe && str(now.foe) === old.foe) saveFoe(s, { msgId: reply.id, type: 'bond', charId: c.id, field: 'foe', text: v.foe, by: 'relationship review', ...(v.change ? { note: v.change } : {}) });
       if (s === story) refreshPane();
       p.done();
     } catch (e) { p.fail(e); if (!isAbort(e)) showError(`${c.name}: relationship not updated. ${e.message}.`); }
@@ -2654,27 +2753,36 @@ async function runBonds(s, reply, signal, bill) {
 }
 /* Who is away and has had time to do something: time was skipped, the date changed, or many messages have passed since
    they were last seen or last did something. reply.lived notes who has had their turn, so it goes when the reply goes. */
+const awayFor = (s, c) => {
+  const i = s.messages.findLastIndex(m => partFor(s, m, c) || m.lived?.includes(c.id)); if (i < 0) return [0, false];      // never met: they wait for their first scene
+  const rest = s.messages.filter((m, k) => !m.aside && (k > i || k === i && m.move && !m.move.after.present.includes(c.id)));
+  return [rest.length, rest.some(m => m.skip || m.move && m.move.before.date !== m.move.after.date)];
+};
 function lifeDue(s) {
-  if (!settings.offscreen) return [];
-  return s.characters.filter(c => !c.present && (c.goal.trim() || c.card.length > 60)).map(c => {
-    const i = s.messages.findLastIndex(m => partFor(s, m, c) || m.lived?.includes(c.id)); if (i < 0) return [c, 0, false];      // never met: they wait for their first scene
-    const rest = s.messages.filter((m, k) => !m.aside && (k > i || k === i && m.move && !m.move.after.present.includes(c.id)));
-    return [c, rest.length, rest.some(m => m.skip || m.move && m.move.before.date !== m.move.after.date)];
-  }).filter(x => x[2] || x[1] >= settings.lifeEvery).sort((a, b) => b[1] - a[1]).slice(0, settings.maxLife).map(x => x[0]);
+  if (!settings.offscreen && !settings.foes) return [];
+  return s.characters.filter(c => !c.present && (c.goal.trim() || c.card.length > 60) && (settings.offscreen || isFoe(c) && growDue(s, c))).map(c => [c, ...awayFor(s, c)])
+    .filter(x => x[2] || x[1] >= settings.lifeEvery).map(x => [...x, isFoe(x[0]) && growDue(s, x[0])]).sort((a, b) => b[3] - a[3] || b[1] - a[1]).slice(0, settings.maxLife).map(x => x[0]);
 }
 async function runLife(s, reply, signal, bill) {
   await Promise.all(lifeDue(s).map(async c => {
-    const p = track(null, 'life', `${shortName(c.name)}, off-screen`), goal = c.goal;
+    const p = track(null, 'life', `${shortName(c.name)}, off-screen`), goal = c.goal, foe = str(c.foe), grow = growDue(s, c), same = x => foeLeaks(s, c, x) ? '' : x;
     try {
-      const v = await callStep({ step: 'life', json: true, signal, bill: bill('life'), onRetry: p.retry, messages: lifePrompt(s, c),
-        handle: ({ value: v, cut }) => { if (cut || !('happened' in v || 'what' in v)) throw new StepError('json', 'The answer had none of the expected fields'); return { what: str(v.happened).toLowerCase() === 'false' ? '' : plainField(v.what).replace(/\s*\n\s*/g, ' '), goal: settings.growGoals ? plainField(v.goal) : '' }; } });
+      const v = await callStep({ step: 'life', json: true, signal, bill: bill('life'), onRetry: p.retry, messages: lifePrompt(s, c, grow),
+        handle: ({ value: v, cut }) => { if (cut || !('happened' in v || 'what' in v)) throw new StepError('json', 'The answer had none of the expected fields'); const one = x => plainField(x).replace(/\s*\n\s*/g, ' '), is = settings.foes ? readOpponent(v, foe) : null, step = str(v.step).trim().toLowerCase(), against = (is ?? foe) !== '' && foe !== 'never';
+          // A step without a reason does not count, and nobody gains anything as an opponent who is none.
+          const text = grow && (step === 'gain' && against || step === 'loss' && (against || foe)) && one(v.why) ? same(one(v.gain).slice(0, 240)) : '';
+          return { what: !settings.offscreen || str(v.happened).toLowerCase() === 'false' ? '' : settings.foes ? same(one(v.what)) : one(v.what), goal: settings.offscreen && settings.growGoals ? settings.foes ? same(plainField(v.goal)) : plainField(v.goal) : '', foe: is, why: same(one(v.why).slice(0, 200)), gain: text, down: step === 'loss', merged: same(one(v.merged).slice(0, 240)) }; } });
       const now = s.characters.find(x => x.id === c.id), r = s.messages.find(m => m.id === reply.id); if (!now || !r) return p.done();
       r.lived = [...new Set([...(r.lived || []), c.id])];
       if (v.what && !now.present) {
         saveBond(s, { msgId: r.id, type: 'life', charId: c.id, text: (s.scene.date ? s.scene.date + ', off-screen: ' : 'Off-screen: ') + v.what });
         if (v.goal && !sameText(v.goal, goal) && now.goal === goal) saveBond(s, { msgId: r.id, type: 'bond', charId: c.id, field: 'goal', text: v.goal });
-        if (s === story) refreshPane();
       }
+      if (settings.foes && !now.present && str(now.foe) === foe) {      // changed by hand meanwhile: that stays
+        if (v.foe !== null && v.foe !== foe) saveFoe(s, { msgId: r.id, type: 'bond', charId: c.id, field: 'foe', text: v.foe, by: 'off-screen life', ...(v.why ? { note: v.why } : {}) });
+        if (v.gain && v.why && !gainsOf(now).some(e => similar(e.text, v.gain))) saveFoe(s, { msgId: r.id, type: 'grow', charId: c.id, text: v.gain, note: v.why, when: s.scene.date, ...(v.down ? { down: true } : {}), ...(v.merged ? { merged: v.merged } : {}) });
+      }
+      if (s === story) refreshPane();
       p.done();
     } catch (e) { p.fail(e); }      // nothing is lost, it is tried again after the next reply
   }));
@@ -2790,9 +2898,9 @@ async function rewriteBreak(m) {
   if (!r) return; if (first) first.text = r[0]; end.text = r[1]; end.cost = cost; save(s); renderAll(); toast('Written again.', 'Undo', () => restore(s, snap));
 }
 /* ---------- story check: a strong model looks for mistakes, only when the user asks for it ---------- */
-const FIXES = { newperson: 1, bond: 1, plan: 1, knowledge: 1, fact: 1, person: 1, scene: 1, present: 1, summary: 1, power: 1, message: 1 };
+const FIXES = { newperson: 1, bond: 1, plan: 1, knowledge: 1, fact: 1, person: 1, scene: 1, present: 1, summary: 1, power: 1, message: 1, gain: 1 };
 /* Short codes for the kind of mistake. They go into the report that the user can pass on to whoever maintains the program. */
-const CODES = { OUT: 'an entry was true once but is over or out of date', DUP: 'the same thing is recorded twice', WHO: 'somebody knows something they neither saw nor were told', CLAIM: 'a guess, a lie or an opinion is recorded as the truth', WRONG: 'an entry is wrong from the start or mixes something up', PERSON: 'two people are mixed up, or a name is wrong', HERE: 'somebody is marked as present or absent although it is not so', PLACE: 'the place is wrong', TIME: 'date or time is wrong', MISS: 'something important was never recorded', GOAL: 'a goal no longer fits', BOND: 'a relationship no longer fits', POWER: 'a deal or a power is wrong', SUM: 'the summary is wrong', PLAN: 'the hidden plan no longer fits', CHAR: 'a person no longer acts like themselves, for example because of too many facts or a flat way of speaking', TEXT: 'a passage contradicts an earlier one or a fact', OTHER: 'something else' };
+const CODES = { OUT: 'an entry was true once but is over or out of date', DUP: 'the same thing is recorded twice', WHO: 'somebody knows something they neither saw nor were told', CLAIM: 'a guess, a lie or an opinion is recorded as the truth', WRONG: 'an entry is wrong from the start or mixes something up', PERSON: 'two people are mixed up, or a name is wrong', HERE: 'somebody is marked as present or absent although it is not so', PLACE: 'the place is wrong', TIME: 'date or time is wrong', MISS: 'something important was never recorded', GOAL: 'a goal no longer fits', BOND: 'a relationship no longer fits', POWER: 'a deal or a power is wrong', FOE: 'an opponent is too strong or too weak, has gained something without a reason, or knows something they cannot know', SUM: 'the summary is wrong', PLAN: 'the hidden plan no longer fits', CHAR: 'a person no longer acts like themselves, for example because of too many facts or a flat way of speaking', TEXT: 'a passage contradicts an earlier one or a fact', OTHER: 'something else' };
 function readReview(o) {
   if (!o || typeof o !== 'object') return null;
   return { at: num(o.at, 0, 0, 1e15), n: num(o.n, 0, 0, 1e6), note: str(o.note), answer: str(o.answer), cost: num(o.cost, 0, 0, 1e6), pattern: str(o.pattern), model: str(o.model), fixes: arr(o.fixes).filter(x => x && typeof x === 'object' && FIXES[x.type]).map(x => ({ ...x, what: str(x.what), status: ['done', 'undone', 'open'].includes(x.status) ? x.status : 'open' })) };
@@ -2805,8 +2913,8 @@ function reviewCast(s, msgs, note) {
 /* ref: number in the prompt -> what it stands for. The model only ever sees the numbers. */
 function reviewPrompt(s, n, note) {
   const u = s.user.name, msgs = s.messages.slice(-n), cast = reviewCast(s, msgs, note), ref = new Map(), give = (k, x) => { const id = k + ([...ref.keys()].filter(y => y[0] === k).length + 1); ref.set(id, x); return id; }, names = ids => ids.map(id => nameOf(s, id)).filter(Boolean).join(', ') || 'nobody';
-  const cid = new Map(cast.map(c => [c.id, give('C', { c: c.id })])), plan = s.director.plan.trim();
-  const people = cast.map(c => `${cid.get(c.id)} ${c.name}${aliasNote(c)}${c.present ? ', here now' : ', not here'}\nCard: ${c.card.trim() || '-'}\nWay of speaking: ${c.voice.trim() || '-'}\nGoal: ${c.goal.trim() || '-'}\nRelationship to ${u}: ${c.relationship.trim() || '-'}\nStands with others:\n${arr(c.bonds).filter(b => b.text.trim() && nameOf(s, b.to)).map(b => `  ${give('B', { c: c.id, to: b.to, old: b.text })} ${nameOf(s, b.to)}: ${b.text}`).join('\n') || '  (nothing recorded)'}\nKnows:\n${c.knowledge.filter(k => k.text).map(k => `  ${give('K', { c: c.id, k: k.id, old: k.text })} ${k.text}`).join('\n') || '  (nothing recorded)'}`);
+  const cid = new Map(cast.map(c => [c.id, give('C', { c: c.id })])), plan = s.director.plan.trim(), foes = foeLines(s, cast).length > 0;
+  const people = cast.map(c => `${cid.get(c.id)} ${c.name}${aliasNote(c)}${c.present ? ', here now' : ', not here'}\nCard: ${c.card.trim() || '-'}\nWay of speaking: ${c.voice.trim() || '-'}\nGoal: ${c.goal.trim() || '-'}\nRelationship to ${u}: ${c.relationship.trim() || '-'}${isFoe(c) ? `\nOpponent: ${c.foe}` : ''}${gainsOf(c).length ? `\nHas gained or lost:\n${gainsOf(c).map(e => `  ${give('G', { c: c.id, g: e.id, old: e.text })} ${gainLine(e)}`).join('\n')}` : ''}\nStands with others:\n${arr(c.bonds).filter(b => b.text.trim() && nameOf(s, b.to)).map(b => `  ${give('B', { c: c.id, to: b.to, old: b.text })} ${nameOf(s, b.to)}: ${b.text}`).join('\n') || '  (nothing recorded)'}\nKnows:\n${c.knowledge.filter(k => k.text).map(k => `  ${give('K', { c: c.id, k: k.id, old: k.text })} ${k.text}`).join('\n') || '  (nothing recorded)'}`);
   const facts = s.facts.filter(f => f.text).map(f => `${give('F', { f: f.id, old: f.text })} ${f.text}`), entries = powers(s).flatMap(p => p.entries.map(e => `${give('P', { p: p.id, e: e.id, old: e.state })} ${powerName(p)}, ${entryText(e)}: ${e.state}${e.since ? `, since ${e.since}` : ''}`));
   const passages = msgs.map(m => { const v = m.role === 'user' ? visible(m.text) : m.text; return v && `${give('M', { m: m.id })} [${speaker(s, m)}, perceived by ${names(m.witnesses)}]${m.at?.time ? ` (${[m.at.date, m.at.time, m.at.place].filter(Boolean).join(', ')})` : ''}\n${v}`; }).filter(Boolean);
   const sys = `You look for mistakes in an interactive story, like a careful continuity editor. ${note ? 'The user has noticed something. Find out what is behind it first, then look at the rest.' : 'Find what is really wrong.'} You correct the records, so that the story goes on correctly.
@@ -2818,7 +2926,8 @@ ${plan ? `- the HIDDEN PLAN counts on something that is no longer true: it contr
 - the same thing recorded twice for one person, or a record that has clearly become outdated
 - something important that happened in the passages, will matter later and is recorded nowhere
 - a passage that contradicts an earlier passage or a fact
-- a person who no longer acts or talks like themselves (code CHAR), if the earlier passages or, for a known character, the original work clearly show it. Then correct their card or way of speaking, and merge or delete memories that are not worth keeping
+${foes ? `- an opponent of ${u} (code FOE) whose gains have no reason in the story, contradict it, do not fit their place in this world, or rest on something they can neither have seen nor been told, or somebody who counts as an opponent and is none any more
+` : ''}- a person who no longer acts or talks like themselves (code CHAR), if the earlier passages or, for a known character, the original work clearly show it. Then correct their card or way of speaking, and merge or delete memories that are not worth keeping
 
 What is no mistake
 - characters who lie, exaggerate, guess wrongly or keep something to themselves
@@ -2828,7 +2937,7 @@ What is no mistake
 Rules
 - Change as little as possible, at most 12 corrections, the most important first. If everything is right, return an empty list. That is a good result. Never invent a mistake.
 - Before each correction, check it against the passages once more. "what" explains it to the user in one or two plain sentences: what was wrong, how one can see that, what is right now. The user is no programmer: use names, never the numbers such as K3.
-${plan ? `- The HIDDEN PLAN is a surprise for the user. Never mention or hint at what stands in it in "answer" or in the "what" of other corrections. Only the "what" of a correction of the plan itself may talk about it, because that stays hidden until the user opens it.\n` : ''}- A passage is only corrected if it is clearly wrong and the user has not already reacted to it in a way that would make no sense afterwards. Otherwise correct the records.
+${plan ? `- The HIDDEN PLAN is a surprise for the user. Never mention or hint at what stands in it in "answer" or in the "what" of other corrections. Only the "what" of a correction of the plan itself may talk about it, because that stays hidden until the user opens it.\n` : ''}${foes ? `- Who counts as an opponent and what they have gained or lost is a surprise for the user as well. It stands only in the "what" of a correction of type gain or of the field opponent.\n` : ''}- A passage is only corrected if it is clearly wrong and the user has not already reacted to it in a way that would make no sense afterwards. Otherwise correct the records.
 - "code": what kind of mistake it is, one of: ${Object.entries(CODES).map(([k, x]) => `${k} (${x})`).join(', ')}.
 - "pattern": one sentence for the person who maintains the program, if several mistakes look as if they had the same cause, otherwise empty. ${plan ? 'Nothing from the HIDDEN PLAN. ' : ''}
 - "answer": ${note ? 'answers the user directly, in 1 to 4 sentences. Say honestly if the user is mistaken and where the thing they miss can be found.' : 'one or two sentences on the overall impression.'}
@@ -2842,7 +2951,7 @@ Kinds of corrections. "id" is a number from the lists
 {"type": "present", "id": "C1", "value": true}
 {"type": "newperson", "id": "M4", "text": "name, or a short description such as man in the grey coat"} for somebody who acts or speaks in the passages and stands neither under PEOPLE nor under OTHER KNOWN PEOPLE. "id" is the passage in which they arrive. The program then writes their card. Do not record them as a fact instead
 {"type": "bond", "id": "B2", "text": "how this person stands with the other one, or empty to delete"} or, for a new one, {"type": "bond", "id": "C1", "to": "C2", "text": "..."}
-${plan ? '{"type": "plan", "text": "the complete corrected plan with the same headings, everything that is still right word for word"}\n' : ''}{"type": "scene", "field": "place, date or time", "text": "..."}
+${foes ? '{"type": "gain", "id": "G1", "text": "new text, or empty to delete"}\n{"type": "person", "id": "C1", "field": "opponent", "text": "no, or rival or enemy together with weaker, even or stronger, for example: rival even"}\n' : ''}${plan ? '{"type": "plan", "text": "the complete corrected plan with the same headings, everything that is still right word for word"}\n' : ''}{"type": "scene", "field": "place, date or time", "text": "..."}
 {"type": "summary", "text": "the complete new summary"}
 {"type": "power", "id": "P1", "text": "active, done, broken or delete"}
 {"type": "message", "id": "M5", "find": "the exact words that are wrong, copied from the passage", "text": "what stands there instead"}
@@ -2878,6 +2987,8 @@ function toFix(s, x, ref) {
   const c = o.c && s.characters.find(y => y.id === o.c);
   if (type === 'knowledge') return !c || o.k && !c.knowledge.some(k => k.id === o.k && k.text === o.old) || !o.k && !text || text === o.old ? null : { ...f, charId: c.id, ref: o.k || '', old: o.old || '', text };
   if (type === 'fact') return o.f && !s.facts.some(y => y.id === o.f && y.text === o.old) || !o.f && (!text || str(x.id).trim()) || text === o.old ? null : { ...f, ref: o.f || '', old: o.old || '', text };
+  if (type === 'gain') return !c || !o.g || text === o.old || !gainsOf(c).some(e => e.id === o.g && e.text === o.old) ? null : { ...f, charId: c.id, ref: o.g, old: o.old, text };
+  if (type === 'person' && /^(?:opponent|foe)$/.test(str(x.field).trim())) { const v = /^(?:no|none)$/i.test(text) ? '' : readFoe(text.toLowerCase()); return !c || !v && !/^(?:no|none)$/i.test(text) || v === 'never' || c.foe === 'never' || v === str(c.foe) ? null : { ...f, charId: c.id, field: 'foe', old: str(c.foe), text: v }; }
   if (type === 'person') { const k = str(x.field).trim(); return !c || !['name', 'card', 'voice', 'goal', 'relationship'].includes(k) || k === 'name' && (!text || isUserName(s, text)) || c[k] === text ? null : { ...f, charId: c.id, field: k, old: c[k], text }; }
   if (type === 'bond') { const to = o.to || ref.get(str(x.to).trim().toUpperCase())?.c, now = c && bondWith(c, to); return !c || !to || to === c.id || !s.characters.some(y => y.id === to) || o.to && now !== o.old || !o.to && !text || now === text ? null : { ...f, charId: c.id, to, old: now, text }; }
   if (type === 'plan') { const old = s.director.plan; return !old.trim() || !text || text === old.trim() || PLAN_HEADS.some(y => old.includes(y) && !text.includes(y)) ? null : { ...f, old, text }; }
@@ -2896,7 +3007,11 @@ function applyFix(s, f) {
     if (!list_) return false;
     if (!f.ref || f.was) { if (f.ref) return false; const e = f.type === 'fact' ? { ...entry(f.text), pinned: false } : entry(f.text); list_.push(e); f.made = e.id; }
     else { const i = list_.findIndex(x => x.id === f.ref); if (i < 0 || list_[i].text !== f.old) return false; if (f.text) list_[i].text = f.text; else { f.was = copy(list_[i]); f.index = i; list_.splice(i, 1); } }
-  } else if (f.type === 'person') { if (!c || c[f.field] !== f.old) return false; if (f.field === 'name') { f.aliases = arr(c.aliases); c.aliases = [...new Set([...f.aliases, c.name])].slice(-8); } c[f.field] = f.text; }
+  } else if (f.type === 'gain') {
+    const l = arr(c?.growth), i = l.findIndex(x => x.id === f.ref); if (i < 0 || l[i].text !== f.old) return false;
+    if (f.text) l[i].text = f.text; else { f.was = copy(l[i]); f.index = i; l.splice(i, 1); setGains(c, l); }
+  } else if (f.type === 'person' && f.field === 'foe') { if (!c || str(c.foe) !== f.old) return false; bondSet(c, f, f.text); }
+  else if (f.type === 'person') { if (!c || c[f.field] !== f.old) return false; if (f.field === 'name') { f.aliases = arr(c.aliases); c.aliases = [...new Set([...f.aliases, c.name])].slice(-8); } c[f.field] = f.text; }
   else if (f.type === 'bond') { if (!c || bondWith(c, f.to) !== f.old) return false; putBond(c, f.to, f.text); }
   else if (f.type === 'newperson') {
     if (findChar(s, f.text) || !s.messages.some(m => m.id === f.msgId)) return false;
@@ -2919,7 +3034,11 @@ function undoFix(s, f) {
     if (f.was) { if (!list_.some(x => x.id === f.was.id)) putAt(list_, f.index, copy(f.was)); delete f.was; }
     else if (!f.ref) { const i = list_.findIndex(x => x.id === f.made); if (i >= 0) list_.splice(i, 1); }
     else { const e = list_.find(x => x.id === f.ref); if (!e || e.text !== f.text) return false; e.text = f.old; }
-  } else if (f.type === 'person') { if (!c || c[f.field] !== f.text) return false; c[f.field] = f.old; if (f.field === 'name') { if (arr(f.aliases).length) c.aliases = f.aliases; else delete c.aliases; } }
+  } else if (f.type === 'gain') {
+    if (!c) return false; const l = arr(c.growth), e = l.find(x => x.id === f.ref);
+    if (f.was) { if (!e) { putAt(l, f.index, copy(f.was)); setGains(c, l); } delete f.was; } else if (!e || e.text !== f.text) return false; else e.text = f.old;
+  } else if (f.type === 'person' && f.field === 'foe') { if (!c || str(c.foe) !== f.text) return false; bondSet(c, f, f.old); }
+  else if (f.type === 'person') { if (!c || c[f.field] !== f.text) return false; c[f.field] = f.old; if (f.field === 'name') { if (arr(f.aliases).length) c.aliases = f.aliases; else delete c.aliases; } }
   else if (f.type === 'bond') { if (!c || bondWith(c, f.to) !== f.text) return false; putBond(c, f.to, f.old); }
   else if (f.type === 'newperson') {
     const g = s.suggestions.find(g => g.id === f.ref); if (!g || g.status !== 'accepted') return false; undoSuggestion(s, g); if (s.characters.some(c => c.id === g.refId)) return false;      // edited by hand since
@@ -2933,13 +3052,16 @@ function undoFix(s, f) {
   else { const m = s.messages.find(x => x.id === f.msgId); if (!m || m.text !== f.after) return false; m.text = f.before; if (m.summed) s.summary.stale = true; }
   f.status = 'undone'; return true;
 }
+/* Corrections the user should not read by accident. */
+const spoils = f => f.type === 'plan' || f.type === 'gain' || f.field === 'foe';
 /* Where a wrong entry came from: which step wrote it and in which message. */
 function originOf(s, f) {
   const nr = id => s.messages.findIndex(m => m.id === id) + 1, at = id => nr(id) ? ' in #' + nr(id) : ' earlier';
   if (f.type === 'message') return '#' + nr(f.msgId);
   const g = f.type !== 'newperson' && [...s.suggestions].reverse().find(g => g.status === 'accepted' && (f.type === 'person' ? g.type === 'bond' && g.charId === f.charId && g.field === f.field && g.text === f.old : f.type === 'bond' ? g.type === 'bond' && g.field === 'other' && g.charId === f.charId && g.to === f.to && g.text === f.old
     : f.type === 'scene' ? g.type === 'scene' && g.field === f.field : f.type === 'present' ? g.type === 'present' && g.charId === f.charId : f.ref && (g.refId === f.ref || g.type === 'tidy' && arr(g.entries).some(x => x.id === f.ref))));
-  if (g) return ({ tidy: 'condensing', bond: 'relationship review', update: 'archivist update', life: 'off-screen life' }[g.type] || 'archivist') + at(g.msgId);
+  if (g?.by) return g.by + at(g.msgId);
+  if (g) return ({ grow: 'off-screen life', tidy: 'condensing', bond: 'relationship review', update: 'archivist update', life: 'off-screen life' }[g.type] || 'archivist') + at(g.msgId);
   if (f.type === 'scene' || f.type === 'present') { const m = s.messages.findLast(m => m.move); return m ? 'scene check' + at(m.id) : 'start'; }
   return f.type === 'summary' ? 'summary' : f.type === 'plan' ? 'director' : f.ref || f.old ? 'setup or by hand' : 'never recorded';
 }
@@ -2951,7 +3073,7 @@ function reportText(s, note, review) {
   if (review) {
     out.push(`CHECK ${review.model.split('/').pop() || 'older version'}, last ${review.n}, ${money(review.cost)}: ${review.fixes.length || 'no'} finding${review.fixes.length === 1 ? '' : 's'}`);
     for (const f of review.fixes) { const who = f.charId ? ' ' + shortName(nameOf(s, f.charId) || '?') + (f.to ? '>' + shortName(nameOf(s, f.to) || '?') : '') : '', show = x => x === true ? 'here' : x === false ? 'away' : cut(x) || '-';
-      out.push(`[${f.code || 'OTHER'}] ${f.type}${f.field ? '.' + f.field : ''}${who} (${f.from || '?'})${f.status === 'undone' ? ' TAKEN BACK' : f.status === 'open' ? ' OPEN' : ''}: ${f.type === 'plan' ? 'see story' : f.type === 'summary' ? cut(f.what, 200) : `${show(f.type === 'message' ? f.find : f.old)} => ${show(f.type === 'present' ? f.value : f.text)}`}`); }
+      out.push(`[${f.code || 'OTHER'}] ${f.type}${f.field ? '.' + f.field : ''}${who} (${f.from || '?'})${f.status === 'undone' ? ' TAKEN BACK' : f.status === 'open' ? ' OPEN' : ''}: ${spoils(f) ? 'see story' : f.type === 'summary' ? cut(f.what, 200) : `${show(f.type === 'message' ? f.find : f.old)} => ${show(f.type === 'present' ? f.value : f.text)}`}`); }
     if (review.pattern) out.push('PATTERN ' + cut(review.pattern, 300));
   }
   const wrong = msgs.flatMap((m, i) => arr(m.trace?.problems).slice(0, 2).map(x => `#${first + i} ${cut(x, 120)}`)).slice(-5); if (wrong.length) out.push('CHECKER', ...wrong);
@@ -3053,7 +3175,8 @@ ${plan ? '- "plan": the complete plan with the same headings, corrected where it
 Card: ${c.card.trim() || '-'}
 Way of speaking: ${c.voice.trim() || '-'}
 Goal: ${c.goal.trim() || '-'}
-Relationship to ${u}: ${c.relationship.trim() || '-'}
+Relationship to ${u}: ${c.relationship.trim() || '-'}${foeLines(s, [c]).length ? `
+Opponent and gains, kept separately and hidden from the user, so never write them into the card, the goal or "why": ${foeLines(s, [c])[0]}` : ''}
 Stands with others: ${arr(c.bonds).filter(b => b.text.trim() && pid.has(b.to)).map(b => `${pid.get(b.to)}: ${b.text}`).join(' | ') || '-'}
 Old memories:
 ${c.knowledge.filter(x => K.has(x.id)).map(x => `  ${K.get(x.id)} ${x.text}`).join('\n') || '  (none)'}`}`;
@@ -3512,7 +3635,7 @@ function toTemplate(s) {
   t.title = s.title; t.user.name = s.user.name; delete t.fresh; delete t.fork; delete t.past; delete t.renewed; t.review = null;
   for (const m of [...t.messages].reverse()) if (m.jump) undoJump(t, m.jump);       // back to the first universe
   t.universes = [];
-  for (const g of [...t.suggestions].reverse()) if (g.status === 'accepted' && (g.type === 'power' || g.type === 'tidy' || g.type === 'update' || g.type === 'bond' && g.field !== 'voice')) undoSuggestion(t, g);   // relationships and powers as they were at the start
+  for (const g of [...t.suggestions].reverse()) if (g.status === 'accepted' && (g.type === 'power' || g.type === 'tidy' || g.type === 'update' || g.type === 'grow' || g.type === 'bond' && g.field !== 'voice')) undoSuggestion(t, g);   // relationships and powers as they were at the start
   t.facts = t.facts.filter(f => !learned.has(f.id)); t.characters = t.characters.filter(c => !learned.has(c.id));
   for (const c of t.characters) c.knowledge = c.knowledge.filter(k => !learned.has(k.id));
   if (s.messages[0]?.role === 'story' && !s.messages[0].aside) t.opening = s.messages[0].text;
@@ -3835,7 +3958,14 @@ function expertEditor(s, put, redraw) {
   return h('div', { class: 'f experts' }, h('span', {}, 'Fields of expertise'), u.expertise.map(x => {
     const f = h('input', { value: x.field, placeholder: 'e.g. Arithmancy', 'aria-label': 'Field' }); f.addEventListener('input', () => { x.field = f.value; put(); });
     const l = h('select', { 'aria-label': 'Level' }, Object.entries(LEVELS).reverse().map(([k, v]) => h('option', { value: k }, v[0]))); l.value = x.level; l.addEventListener('change', () => { x.level = l.value; put(); });
-    return h('div', { class: 'item' }, f, l, btn('✕', () => { u.expertise = u.expertise.filter(y => y !== x); put(); redraw(); }, 'plain', { 'aria-label': `Delete field ${x.field}` }));
+    const p = u.powers.find(p => p.id === x.grows), link = settings.linkSkills && settings.usePowers && (u.powers.length || x.grows) && x.level !== 'infallible' && (() => {
+      const g = h('select', { 'aria-label': 'Grows with' }, h('option', { value: '' }, 'Does not grow'), u.powers.map(p => h('option', { value: p.id }, `Grows with ${powerName(p)}`)), x.grows && !p && h('option', { value: x.grows }, 'Grows with a power that is not here'));
+      g.value = x.grows || ''; g.addEventListener('change', () => { if (g.value) x.grows = g.value; else delete x.grows; delete x.every; put(); redraw(); });
+      const n = p && h('input', { type: 'number', step: 'any', min: '0', value: gradeEvery(x, p), 'aria-label': 'Levels per grade' }); n && n.addEventListener('change', () => { x.every = amount(n.value, 0); if (!x.every) delete x.every; put(); redraw(); });
+      return h('div', { class: 'f grows' }, g, p && h('label', { class: 'f' }, h('span', {}, `One grade higher every ... levels of ${powerName(p)}`), n), p && h('p', { class: 'hint' }, `Now: ${gradeNow(s, x)} (${powerName(p)} is at level ${powerLevel(p)}, it started at ${p.base}). Never below ${x.level}, at most S.`));
+    })();
+    l.addEventListener('change', redraw);
+    return h('div', {}, h('div', { class: 'item' }, f, l, btn('✕', () => { u.expertise = u.expertise.filter(y => y !== x); put(); redraw(); }, 'plain', { 'aria-label': `Delete field ${x.field}` })), link);
   }), btn('Add field', () => { u.expertise.push({ id: uid(), field: '', level: 'A' }); put(); redraw(); [...document.querySelectorAll('.experts input')].pop()?.focus(); }),
     h('p', { class: 'hint' }, 'From A upwards, what you explain is true in the story and nobody calls it wrong. Below that, mistakes and failures become more likely.'));
 }
@@ -3892,7 +4022,7 @@ function powersEditor(s, put, redraw, say) {
           h('div', { class: 'row' }, lab('Adds', number('Adds', e.gain, v => { e.gain = amount(v, e.gain, -1e12); })), lab('State', sel(e.state, Object.entries(POWER_STATES), v => { e.state = v; }, 'State'))), e.since && h('p', { class: 'hint' }, 'Since ' + e.since),
           btn('Delete entry', () => { p.entries = p.entries.filter(x => x !== e); put(); redraw(); }, 'plain'))),
         btn('Add entry', () => { p.entries.push({ id: uid(), who: '', text: '', gain: p.sizes.small, state: 'active', since: '' }); put(); redraw(); })] : h('p', { class: 'hint' }, 'The AI suggests when it works, how much it gives and what it costs. You can change everything afterwards.'),
-      h('p'), btn('Delete power', async () => { if (await ask(`Delete "${powerName(p)}"?`, 'Delete')) { u.powers = u.powers.filter(x => x.id !== p.id); put(); redraw(); } }, 'danger')));
+      h('p'), btn('Delete power', async () => { if (await ask(`Delete "${powerName(p)}"?`, 'Delete')) { u.powers = u.powers.filter(x => x.id !== p.id); for (const x of u.expertise) if (x.grows === p.id) { delete x.grows; delete x.every; } put(); redraw(); } }, 'danger')));
     d.addEventListener('toggle', () => d.open ? openCards.add(key) : openCards.delete(key)); return d;
   }), btn(u.powers.length ? 'Add another power' : 'Add a power that grows', () => { const p = readPower({ idea: u.powers.length ? '' : u.abilities }); u.powers.push(p); openCards.add('power-' + p.id); put(); redraw(); }),
     h('p', { class: 'hint' }, 'For powers with rules, such as deals, energy or transformations. The program counts for you. Other characters only notice what they see or hear. No upper limit.'));
@@ -4050,7 +4180,7 @@ function renderLog(toEnd) {
   const next = new Map(), order = [];
   if (!story.messages.length) order.push(h('p', { class: 'empty' }, 'Nothing here yet. Set up the scene and characters in the panel, then write the first message.'));
   for (const m of story.messages) {
-    const sugs = story.suggestions.filter(g => g.msgId === m.id && (g.status === 'open' || (g.auto || g.type === 'power' || g.type === 'bond') && g.status === 'accepted'));
+    const sugs = story.suggestions.filter(g => g.msgId === m.id && !(g.type === 'grow' || g.field === 'foe') && (g.status === 'open' || (g.auto || g.type === 'power' || g.type === 'bond') && g.status === 'accepted'));
     const sig = editing === m.id ? 'edit' : JSON.stringify([m.text, m.cheat, m.witnesses.map(id => nameOf(story, id)), present(story).length, story.user.name, m.cost, m.flags, m.trace?.status, m.trace?.auto, m.trace?.docs, m.checking, sugs, !!run, m === story.messages.at(-1) && m.versions?.map(v => !v), m.move, m.split, m.sceneFixed, DISPLAY.map(k => settings[k]).join(), settings.taste.likes.some(x => x.msg === m.id), m.move && [moveText(story, m.move), story.messages.length]]);
     let n = nodes.get(m.id);
     if (!n || n.sig !== sig) n = { sig, el: editing === m.id ? editorNode(m) : messageNode(m, sugs) };
@@ -4243,10 +4373,10 @@ function showReview() {
 }
 const money2 = n => n < 0.1 ? `${Math.max(1, Math.round(n * 100))} cent${Math.round(n * 100) > 1 ? 's' : ''}` : '$' + n.toFixed(2);
 function showReviewResult(s) {
-  const r = s.review; if (!r) return; const done = r.fixes.filter(f => f.status === 'done'), KIND = { knowledge: 'Memory', fact: 'Fact', person: 'Character', scene: 'Scene', present: 'Who is here', summary: 'Summary', power: 'Power', message: 'Passage', bond: 'Relationship', plan: 'Hidden plan', newperson: 'New character' };
+  const r = s.review; if (!r) return; const done = r.fixes.filter(f => f.status === 'done'), KIND = { knowledge: 'Memory', fact: 'Fact', person: 'Character', scene: 'Scene', present: 'Who is here', summary: 'Summary', power: 'Power', message: 'Passage', bond: 'Relationship', plan: 'Hidden plan', gain: 'Opponent', newperson: 'New character' };
   const act = (f, yes) => { if (run || background.size) return toast('One moment, the last reply is still being recorded.'); if (!(yes ? applyFix(s, f) : undoFix(s, f))) return toast('This place has been changed since, so nothing was done.'); save(s); renderAll(); renderPane(); showReviewResult(s); if (yes && f.type === 'newperson') fillCards(s); };
   const val = (f, x) => f.type === 'present' ? x ? 'here' : 'not here' : str(x) || '(nothing)', who = f => f.charId ? ', ' + shortName(nameOf(s, f.charId) || '?') + (f.type === 'bond' ? ' → ' + shortName(nameOf(s, f.to) || '?') : '') : '';
-  const row = f => h('div', { class: 'box' }, h('b', { title: CODES[f.code] || '' }, KIND[f.type] + who(f) + (f.code ? ` · ${f.code}` : '')), h('p', {}, f.type === 'plan' ? 'Something in the hidden plan no longer fitted the story and was put right.' : f.what), h('details', {}, h('summary', {}, f.type === 'plan' ? 'Show what (spoiler)' : 'Before and after'), f.type === 'plan' && h('p', {}, f.what), h('p', { class: 'hint' }, 'Before: ' + val(f, f.type === 'message' ? f.find : f.type === 'power' ? f.old : f.old)), h('p', { class: 'hint' }, 'After: ' + (f.type === 'present' ? val(f, f.value) : f.type === 'power' && f.text === 'delete' || !f.text ? '(deleted)' : f.text))),
+  const row = f => h('div', { class: 'box' }, h('b', { title: CODES[f.code] || '' }, (f.field === 'foe' ? 'Opponent' : KIND[f.type]) + (spoils(f) ? '' : who(f)) + (f.code ? ` · ${f.code}` : '')), h('p', {}, f.type === 'plan' ? 'Something in the hidden plan no longer fitted the story and was put right.' : spoils(f) ? 'Something about an opponent did not fit the story and was put right.' : f.what), h('details', {}, h('summary', {}, spoils(f) ? 'Show what (spoiler)' : 'Before and after'), spoils(f) && h('p', {}, (f.charId ? shortName(nameOf(s, f.charId) || '?') + ': ' : '') + f.what), h('p', { class: 'hint' }, 'Before: ' + val(f, f.type === 'message' ? f.find : f.type === 'power' ? f.old : f.old)), h('p', { class: 'hint' }, 'After: ' + (f.type === 'present' ? val(f, f.value) : f.type === 'power' && f.text === 'delete' || !f.text ? '(deleted)' : f.text))),
     h('div', { class: 'row' }, f.status === 'done' ? btn('Undo', () => act(f, false), 'plain') : btn(f.status === 'undone' ? 'Correct it after all' : 'Change this passage', () => act(f, true), f.status === 'open' ? 'primary' : 'plain')));
   openDialog('Story check', r.note && h('p', { class: 'hint' }, `You asked: ${r.note}`), h('p', {}, r.answer || (r.fixes.length ? '' : 'Nothing wrong was found.')), !r.fixes.length && h('p', { class: 'hint' }, 'Nothing was changed.'), done.length > 0 && h('h3', {}, `Corrected (${done.length})`), done.map(row),
     r.fixes.some(f => f.status === 'open') && h('h3', {}, 'Your decision'), r.fixes.filter(f => f.status === 'open').map(row), r.fixes.some(f => f.status === 'undone') && h('h3', {}, 'Taken back'), r.fixes.filter(f => f.status === 'undone').map(row),
@@ -4581,6 +4711,17 @@ function othersEditor(s, c) {
   return h('div', { class: 'f others' }, h('span', {}, 'Relationships to others (only this character sees them)'), arr(c.bonds).filter(b => s.characters.some(x => x.id === b.to)).map(b => h('div', { class: 'item' }, h('label', { class: 'f' }, h('span', {}, nameOf(s, b.to)), (() => { const e = h('textarea', { rows: 1 }); e.value = b.text; e.addEventListener('input', () => { b.text = e.value; put(); }); return e; })()),
     btn('✕', () => { c.bonds = c.bonds.filter(x => x !== b); put(); renderPane(); }, 'plain', { 'aria-label': 'Delete relationship to ' + nameOf(s, b.to) }))), rest.length > 0 && add);
 }
+/* Opponents: everything here can spoil the story, so it is folded away, and it looks the same for everybody. */
+function foeEditor(s, c) {
+  const key = 'foe-' + c.id, done = () => { save(s); renderAll(); renderPane(); }, sel = h('select', {}, [['', 'Not an opponent'], ...['rival', 'enemy'].flatMap(k => ['weaker', 'even', 'stronger'].map(m => [`${k} ${m}`, `${k === 'rival' ? 'Rival' : 'Enemy'}, ${{ weaker: 'weaker than you', even: 'about as strong as you', stronger: 'stronger than you' }[m]}`])), ['never', 'Never an opponent']].map(([v, l]) => h('option', { value: v }, l)));
+  sel.value = str(c.foe); sel.addEventListener('change', () => { bondSet(c, { field: 'foe' }, sel.value); done(); });
+  const undo = e => () => { const g = s.suggestions.find(g => g.type === 'grow' && g.refId === e.id && g.status === 'accepted'); if (g) { undoSuggestion(s, g); g.status = 'rejected'; } else setGains(c, dropGain(arr(c.growth), e.id)); done(); };
+  const last = s.suggestions.findLast(g => g.type === 'bond' && g.field === 'foe' && g.charId === c.id && g.status === 'accepted' && g.text === str(c.foe));
+  const d = h('details', { class: 'card', 'data-foe': c.id, open: openCards.has(key) }, h('summary', {}, 'Opponent?', h('small', {}, 'spoiler')), h('div', {}, h('label', { class: 'f' }, h('span', {}, 'Decided by the AI as the story goes on. You can set it yourself.'), sel),
+    last?.note && h('div', { class: 'item' }, h('span', { class: 'grow' }, `Why: ${last.note}`), btn('Undo', () => { undoSuggestion(s, last); last.status = 'rejected'; done(); }, 'plain')),
+    gainsOf(c).map(e => h('div', { class: 'item' }, h('span', { class: 'grow' }, e.text, h('br'), h('small', { class: 'hint' }, [e.why && `Why: ${e.why}`, e.when].filter(Boolean).join(' · '))), btn('Undo', undo(e), 'plain', { 'aria-label': 'Undo ' + e.text }))), !gainsOf(c).length && h('p', { class: 'hint' }, 'Nothing gained or lost so far.')));
+  d.addEventListener('toggle', () => d.open ? openCards.add(key) : openCards.delete(key)); return d;
+}
 /* Taste: what was learned, what it came from, all of it editable. */
 function tasteEditor() {
   const x = settings.taste, put = () => saveSettings(), del = (k, y) => () => { x[k] = x[k].filter(z => z !== y); put(); renderPane(); renderLog(); }, short = t => t.length > 90 ? t.slice(0, 90) + '...' : t;
@@ -4615,7 +4756,7 @@ function testStory() {
 }
 const testIdle = async () => { for (let i = 0; i < 1500 && (run || background.size); i++) await new Promise(z => setTimeout(z, 200)); };
 async function testSay(text, cheat) { $('#input').value = text; if (cheat) showCheat(true, cheat); const n = story.messages.length; await send(); await testIdle(); if (story.messages.length < n + 2) throw new Error('no reply'); }
-const BUILD = 17;      // goes up when prompts change, so that results can be compared
+const BUILD = 18;      // goes up when prompts change, so that results can be compared
 const TEST_STEPS = [
   ['relationships', async () => { await workOutBonds(); }],
   ['power', async () => { const p = readPower({ idea: 'Whenever I seal a deal with a handshake, I get a part of what the other person can do. Nobody else knows.' }); story.user.powers.push(p); await workOutPower(story, p, () => save(), () => {}, (x, bad) => { if (bad) throw new Error(x); }); if (!p.rules.trim() && !story.user.powers[0].rules.trim()) throw new Error('no rules'); }],
@@ -4702,7 +4843,7 @@ const PANES = {
         nameField(c, () => save(s), () => renderAll()), presentBox(c), field('Card. The narrator sees only the first line.', c, 'card', { rows: 5, placeholder: 'Name, age, pronouns, look\nPersonality and habits' }),
         field('Way of speaking. The narrator sees this too, so no secrets here.', c, 'voice', { rows: 2, placeholder: 'e.g. Short, dry sentences. Never raises his voice.' }),
         field('Goal (only this character sees it)', c, 'goal', { rows: 1 }), field('Relationship to you (only this character sees it)', c, 'relationship', { rows: 1 }),
-        settings.npcBonds && othersEditor(s, c),
+        settings.npcBonds && othersEditor(s, c), (settings.foes || gainsOf(c).length > 0) && foeEditor(s, c),
         h('span', { class: 'hint' }, `What ${c.name} knows`), entryList(c.knowledge, k => { c.knowledge = c.knowledge.filter(x => x !== k); }, 'Add knowledge', () => c.knowledge.push(entry(''))),
         h('p'), btn('Delete character', async () => { if (await ask(`Delete ${c.name}?`, 'Delete')) { s.characters = s.characters.filter(x => x !== c); save(s); renderAll(); renderPane(); } }, 'danger lock'))),
       btn('Add character', () => { const c = { id: uid(), name: 'New character', card: '', voice: '', goal: '', relationship: '', bonds: [], knowledge: [], present: true }; s.characters.push(c); openCards.add(c.id); save(); renderAll(); renderPane(); }, 'lock')];
@@ -4723,7 +4864,7 @@ const PANES = {
       h('h3', {}, 'Switches'), h('p', { class: 'hint' }, 'They apply to all stories.'),
       h('div', { class: 'row', style: 'margin-bottom:12px' }, btn('Only the basics', () => many(EXTRAS, () => false, 'Everything that develops by itself is off.')), btn('Everything as at the start', () => many(Object.keys(SWITCHES), k => SWITCHES[k][0], 'All switches are back at their defaults.'))),
       group('Characters', setNum('Review relationships after shared messages (0 = as often as the summary)', 'bondEvery'), setNum('Off-screen life after messages without the person', 'lifeEvery'), setNum('People with off-screen life per reply, at most', 'maxLife'), setNum('People who react to one message, at most', 'maxReact')),
-      group('World and plot', setNum('People in a new scene, at most', 'maxPresent')),
+      group('World and plot', settings.foes && h('label', { class: 'f' }, h('span', {}, 'How hard opponents are'), (() => { const e = h('select', { 'data-key': 'foeLevel' }, Object.entries(FOE_LEVELS).map(([k, x]) => h('option', { value: k }, x[0]))); e.value = settings.foeLevel; e.addEventListener('change', () => { settings.foeLevel = e.value; saveSettings(); }); return e; })()), setNum('People in a new scene, at most', 'maxPresent')),
       group('Memory', setNum('Refresh summary after messages', 'summaryEvery'), setNum('Condense when more than this many new entries have piled up', 'memoryMax'), setNum('Recent messages in the prompt (about)', 'historySize'), setNum('Characters of documents per call, at most', 'docChars', 500)),
       group('Writing', setNum('Words per reply (a target, not a hard limit)', 'maxWords', 10)),
       settings.learnStyle && fold('taste', 'My taste', `${settings.taste.likes.length} liked, ${settings.taste.avoid.length} avoided`, tasteEditor()),
