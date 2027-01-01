@@ -509,6 +509,7 @@ const saveTimers = new Map();
 function writeStory(s) {
   clearTimeout(saveTimers.get(s.id)); saveTimers.delete(s.id);
   if (held.has(s.id) || !index.some(x => x.id === s.id)) return;
+  if (cache.has(s.id) && cache.get(s.id) !== s) return;      // an old copy, for example from before another tab changed the story, never overwrites the new one
   let ok = store.set(K.story(s.id), JSON.stringify(s));
   if (!ok && storageOk) { // storage full: drop the debug data of old replies first
     s.messages.slice(0, -20).forEach(m => delete m.trace);
@@ -2089,7 +2090,7 @@ function showVersion(m, step) {
   for (const c of v.people) if (!has(s.characters, c)) s.characters.push(copy(c));
   for (const { g, entry: e } of copy(v.saved)) {
     const c = s.characters.find(x => x.id === g.charId), where = placeOf(s, g), there = where?.find(y => y.id === e?.id);
-    if (e && where && !there) where.push(e); else if (there && g.type === 'power' && POWER_ENDS[g.event]) there.state = g.event;
+    if (e && where && !there) { if (!(g.type === 'fact' || g.type === 'knowledge') || !where.some(y => sameText(y.text, e.text))) where.push(e); } else if (there && g.type === 'power' && POWER_ENDS[g.event]) there.state = g.event;
     if (g.type === 'bond' && g.status === 'accepted' && c && bondGet(c, g) === g.prev) bondSet(c, g, g.text);
     if (g.type === 'tidy' && g.status === 'accepted') swapEntries(s, g, g.old, g.entries);
     s.suggestions.push(g); if ((g.type === 'name' || g.type === 'update') && g.status === 'accepted') { g.status = 'open'; acceptSuggestion(s, g); }
@@ -2241,6 +2242,8 @@ function toSuggestions(s, reply, v, open = [], refs = new Map()) {
     if (same && same !== c) { if (![...earlier, ...out].some(g => g.type === 'name' && g.field === 'same' && g.charId === c.id && g.to === same.id && g.status !== 'accepted')) add({ type: 'name', field: 'same', charId: c.id, to: same.id, old: c.name, text: same.name }, sure && isDescription(c.name)); continue; }
     if (!name || name.length > 60 || isUserName(s, name) || sameText(name, c.name) || arr(c.aliases).some(y => sameText(y, name))) continue;
     if ([...earlier, ...out].some(g => g.type === 'name' && g.charId === c.id && sameText(g.text, name) && g.status !== 'accepted')) continue;
+    const twin = s.characters.find(y => y !== c && sameText(y.name, name));      // never two people with the same name: ask whether they are one
+    if (twin) { if (str(x.kind) !== 'called' && ![...earlier, ...out].some(g => g.type === 'name' && g.field === 'same' && g.charId === c.id && g.to === twin.id && g.status !== 'accepted')) add({ type: 'name', field: 'same', charId: c.id, to: twin.id, old: c.name, text: twin.name }, false); continue; }
     const longer = normWords(c.name).every(w => normWords(name).includes(w)), real = str(x.kind) !== 'called' && !isDescription(name);
     if (real) renamed.push([name, c]);       // so that the rest of this answer finds them under the new name
     // A proper name is only replaced without asking if the new one is the longer form of it.
@@ -2354,6 +2357,7 @@ function giveName(s, g, c) {
     d.aliases = [...new Set([...arr(d.aliases), ...namesOf(c)])].slice(-8); d.knowledge.push(...c.knowledge.filter(k => !d.knowledge.some(y => similar(y.text, k.text)))); d.present = d.present || c.present; d.heard = [...new Set([...(d.heard || s.characters.map(x => x.id)), d.id])];
     s.characters = s.characters.filter(x => x !== c);
   } else {
+    if (s.characters.some(x => x !== c && sameText(x.name, g.text))) { delete g.prev; return; }      // taken meanwhile
     c.aliases = [...new Set([...arr(c.aliases).filter(x => !sameText(x, g.text)), c.name])].slice(-8); if (c.card.startsWith(c.name)) c.card = g.text + c.card.slice(c.name.length); c.name = g.text;
     const m = s.messages.find(x => x.id === g.msgId); if (isDescription(g.prev.name)) c.heard = [...new Set([...(m?.witnesses || present(s).map(x => x.id)), c.id])]; g.card = c.card;
   }
