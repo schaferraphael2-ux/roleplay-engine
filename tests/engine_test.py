@@ -163,7 +163,7 @@ if 'function runFresh' not in open(SRC,encoding='utf-8').read():T={k:v for k,v i
 if 'function longTest' not in open(SRC,encoding='utf-8').read():T={k:v for k,v in T.items() if not k.startswith('long test')}
 if 'function inventedName' not in open(SRC,encoding='utf-8').read():T={k:v for k,v in T.items() if not k.startswith(('unknown name','explain','asked','walking back','same person, one','through the door','riddles'))}
 if 'const readGains' not in open(SRC,encoding='utf-8').read():T={k:v for k,v in T.items() if not k.startswith(('opponents','expertise grows'))}
-if 'function plainVoice' not in open(SRC,encoding='utf-8').read():T={k:v for k,v in T.items() if not k.startswith(('clear speech','director follows','consequences of','waiting behind'))}
+if 'function plainVoice' not in open(SRC,encoding='utf-8').read():T={k:v for k,v in T.items() if not k.startswith(('clear speech','director follows','consequences of','waiting behind','own words'))}
 only=[x for x in sys.argv[1:] if x!='beta']
 if only:T={k:v for k,v in T.items() if any(x in k for x in only)}
 bad=0;tot=0

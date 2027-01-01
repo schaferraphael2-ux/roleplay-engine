@@ -33,7 +33,7 @@ PLAY=r'''async([seed,moves])=>{
  window.ask=async(t,o,i)=>i!=null?'typed '+word():ch(.85);window.download=()=>{};
  const F=window.fetch;window.fetch=async(u,o)=>{if(ch(.02))throw new Error('net');return F(u,o)};
  const canon=x=>JSON.stringify(x,(k,v)=>k==='checking'||k==='from'&&v&&v.text!==undefined||k==='updatedAt'||k==='fresh'&&!v||k==='deaf'&&!v.length||k==='bonded'&&v&&!Object.keys(v).length?undefined:v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().filter(q=>v[q]!==undefined).map(q=>[q,v[q]])):v);
- const ord=l=>[...(l||[])].sort((x,y)=>J(x)<J(y)?-1:1);const world=s=>canon({sc:s.scene,f:ord(s.facts),c:s.characters.map(({quiet,goalDone,...c})=>({...c,knowledge:ord(c.knowledge),bonds:ord(c.bonds)})),u:s.user,p:s.director.plan,w:s.world,un:s.universes});
+ const ord=l=>[...(l||[])].sort((x,y)=>canon(x)<canon(y)?-1:1);const world=s=>canon({sc:s.scene,f:ord(s.facts),c:s.characters.map(({quiet,goalDone,...c})=>({...c,knowledge:ord(c.knowledge),bonds:ord(c.bonds)})),u:s.user,p:s.director.plan,w:s.world,un:s.universes});
  const wait=async()=>{for(let i=0;i<900&&(run||background.size);i++)await W(5);if(run||background.size)fail('never finishes',[!!run,background.size])};
  const check=k=>{const s=story;
   for(const c of calls.splice(0)){const t=c.sys+c.usr;if(/undefined|\[object Object\]|NaN/.test(t))fail('broken prompt '+c.k,/.{60}(undefined|\[object Object\]|NaN).{60}/s.exec(t)?.[0]||t.slice(0,100));

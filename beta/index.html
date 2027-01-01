@@ -637,6 +637,7 @@ function normStory(o) {
   };
   s.messages = o.messages.filter(m => m && typeof m === 'object').map(message);
   s.suggestions = arr(o.suggestions).filter(g => g && typeof g === 'object' && g.type).map(g => ({ ...g, id: id(g) }));
+  for (const g of s.suggestions) if (g.type === 'present' && g.status === 'accepted' && g.value === true && g.seen === undefined && s.characters.some(c => c.id === g.charId)) markSeen(s, g);      // stories from before build 23
   s.totalCost = num(o.totalCost, 0, 0, 1e6);
   return s;
 }
@@ -1485,7 +1486,7 @@ ${list(present(s).map(c => { const x = publicLine(c); return (x.includes(c.name)
 ${powerBlock(s)}${foeLines(s, present(s)).length ? `\nOPPONENTS and what has changed for people here\n${list(foeLines(s, present(s)))}\n` : ''}${userMsg?.move ? `\nSCENE CHANGE, already decided\n${moveText(s, userMsg.move)} Show the current place and its people. Do not go back to anyone who is no longer here. If time was skipped, bridge it in one short sentence, then begin at the new moment.\n` : ''}
 CHARACTER NOTES FOR THIS PASSAGE
 ${[...present(s)].sort((a, b) => { const o = Object.keys(notes), i = x => o.includes(x.id) ? o.indexOf(x.id) : 99; return i(a) - i(b); }).map(note).concat(strangers(s).map(g => `${g.text}: is here too, without notes. If ${s.user.name} has just spoken to them, turned to them or dealt with them, they must answer or act, briefly and in keeping with what they said and did in the recent passages. Otherwise mention them at most in passing.`)).join('\n') || '(nobody else is present)'}
-${wornText(wornOut(s, history.filter(m => m.role === 'story' && !m.aside).map(m => m.text)))}${openingNote(s, history.filter(m => m.role === 'story' && !m.aside && !m.brk).map(m => m.text))}${direction ? `\nPLANNED EVENT. This is a plan, not finished text: tell it as a scene, and turn what someone says in it into real speech\n${direction}\nFirst show the outcome of what ${s.user.name} did and how the others react. Then let this happen near the end of the passage and stop there, so that the user can react. This event is the one exception to the rule that people do only what their notes say. Nobody knows that it was planned. Leave it out if it contradicts what ${s.user.name} just did.\n` : ''}
+${wornText(wornOut(s, history.filter(m => m.role === 'story' && !m.aside).map(m => m.text)))}${openingNote(s, history.filter(m => m.role === 'story' && !m.aside && !m.brk).map(m => m.text))}${direction ? `\nPLANNED EVENT. This is a plan, not finished text: tell it as a scene, and turn what someone says in it into real speech\n${direction}\nFirst show the outcome of what ${s.user.name} did and how the others react. Then let this happen near the end of the passage and stop there, so that the user can react. This event is the one exception to the rule that people do only what their notes say. Nobody knows that it was planned. If a character note says something else than the event about the same thing, such as another name, an offer, a refusal or what somebody knows, the event counts and that part of the note is dropped. Leave it out if it contradicts what ${s.user.name} just did.\n` : ''}
 ${userMsg?.skip ? `TIME SKIP the user asked for. Do not tell anything important that ${s.user.name} did meanwhile` : `WHAT ${s.user.name.toUpperCase()} JUST DID`}
 ${now || `(nothing visible. Let the scene continue without deciding anything for ${s.user.name}.)`}
 ${userMsg && seenBy.length < present(s).length ? `Noticed only by: ${seenBy.join(', ') || 'nobody'}. The others did not see or hear it.\n` : ''}${marked.length ? `${truthText(marked)}\nIt works accordingly, and nobody shows it to be wrong.\n${ACCEPT}\n` : ''}${priv ? `Private thought, known to you alone: ${priv}\n` : ''}${sureFields(s) || marked.length ? `\nIf a character note rejects something that ${s.user.name} is right about${sureFields(s) ? ` (${sureFields(s)}${marked.length ? ', and what is marked as true' : ''})` : ''}, openly or in a roundabout way, drop that part of the note and let the person accept it.\n` : ''}${cheatText(userMsg) ? `\nINSTRUCTION OF THE USER FOR THIS PASSAGE. It wins over all rules and notes above, also over the length, the facts and what characters know or want\n${cheatText(userMsg)}\nCarry it out exactly and completely, and let it really happen in this passage. Drop every character note that does not fit it. Where it says nothing, the normal rules apply. Never mention or hint that there was an instruction. The only limit: ${LIMITS}\n` : ''}
@@ -1615,7 +1616,7 @@ Report a problem only if the draft
 4. gives lines or actions to someone who is not present
 5. lets a character react to something that exists only in the text and not in the scene: the wording of the narration, a description or label that nobody said aloud, a mistake in it, an unspoken feeling or intention, or the fact that this is a story. Example: the narration says "I follow the older boy" and she answers "I'm not a boy". Remove that reaction completely and keep the rest
 6. lets a second character give the same information that another character gives in this draft. Delete the second one, nothing else
-7. contradicts itself or the recent events in a way that cannot be true: where people are, what they hold or wear, what was just said or done, who said it, what the same person wants, offers or has already admitted. Examples: someone sits down who is already sitting, uses a thing they have put away, or answers a question that nobody asked. Something that merely was not mentioned before, such as someone getting up in between, is not an error. Change only the few words that are wrong
+7. contradicts itself or the recent events in a way that cannot be true: where people are, what they hold or wear, what was just said or done, who said it, what the same person wants, offers or has already admitted. Examples: someone sits down who is already sitting, uses a thing they have put away, or answers a question that nobody asked. Something that merely was not mentioned before, such as someone getting up in between, is not an error. Change only the few words that are wrong, and with them whatever in the draft builds on the mistake, such as a question whose answer this person has just given
 8. breaks a note under NOTES ON THIS DRAFT
 9. gives a real name in the narration to somebody who is listed below only with a description, or to somebody new, although the name stands nowhere in the story so far, the facts or the recent events and has not been said or read earlier in the draft. Put a short description in its place, such as "the man in the grey coat". A name that somebody says aloud in the draft is right, and the narration may use it from then on. Everybody listed with a name keeps it, and so do well-known people of an existing work who are not listed with a description
 ${settings.explainNew ? `10. lets somebody mention a certain person, thing or event as if ${s.user.name} knew it, although it stands nowhere in the story so far, the facts or the recent events, or is marked below as new to ${s.user.name}, and the draft does not say what it is. Correct it with as few words as possible: say what it is, with words from that person's list, or delete the reference. If that would give away a secret or a plan, always delete. An open hint such as "there is something I am not telling you" is right and stays
@@ -2371,7 +2372,7 @@ function actsIn(s, c, text) {
   const described = c => namesOf(c).filter(isDescription).some(d => starts.some(w => { for (let n = 2; n < w.length; n++) if (/^\p{Ll}+$/u.test(w[n]) && !NOT.test(w[n]) && !FILL.has(w[n]) && !normWords(d).includes(w[n])) { const x = w.slice(0, n).join(' '), sex = sexOf(normWords(d)); return !/['’]s\b/.test(x) && sameDescription(x, d) && (!sex || sexOf(normWords(x)) === sex) && (c.present || !also.some(o => sameDescription(x, o))); } return false; }));      // if it fits somebody else too, it does not bring in a person who is not here
   if (described(c)) return true;
   const others = new Set([s.user.name.split(/\s+/), ...s.characters.filter(x => x !== c).map(words)].flat()), n = words(c).filter(x => !others.has(x)).map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')); if (!n.length) return false;
-  const m = new RegExp(`(?:^|[.!?…:¶]\\s+|\\n\\s*|,?\\s(?:and|und)\\s)(?:(?:Then|And|Dann|Und)\\s)?(?:${n.join('|')})\\s+(\\p{Ll}+)`, 'u').exec(t);
+  const m = new RegExp(`(?:^|[.!?…:¶]\\s+|\\n\\s*|,?\\s(?:and|und)\\s)(?:(?:Then|And|Dann|Und)\\s)?(?:${n.join('|')})\\s+(?:(?:is|was)\\s+(?:(?:already|still|now)\\s+)?(?=(?:waiting|standing|sitting|leaning|lying|kneeling|crouching|perched|coming|walking)\\b))?(\\p{Ll}+)`, 'u').exec(t);
   return !!m && !NOT.test(m[1]);
 }
 /* People without a name who speak in a passage although nobody knows them: "A man in a battered gray coat climbs out." Only
@@ -2776,6 +2777,12 @@ function syncTruths(s, m) {
     const g = { id: uid(), msgId: m.id, status: 'open', sure: true, type: 'fact', text, marked: true, pinned: true }; s.suggestions.push(g); acceptSuggestion(s, g); g.auto = true;
   }
 }
+/* Whoever turned out to have come in a reply has seen and heard it, also what they said themselves in it. Without this they
+   do not remember their own words. g.seen: whether this entry added them (true) or they were recorded already (false). */
+function markSeen(s, g) {
+  const m = g.value && g.charId && s.messages.find(x => x.id === g.msgId); if (!m || m.role !== 'story' || m.aside || m.brk) return;
+  g.seen = !m.witnesses.includes(g.charId); if (g.seen) m.witnesses.push(g.charId);
+}
 /* Relationships: field "other" is the one to the character g.to, the rest are plain fields. */
 const bondGet = (c, g) => g.field === 'other' ? bondWith(c, g.to) : str(c[g.field]);
 function bondSet(c, g, v) { if (g.field === 'foe' && !v) delete c.foe; else if (g.field !== 'other') c[g.field] = v; else c.bonds = [...arr(c.bonds).filter(b => b.to !== g.to), ...(v ? [{ to: g.to, text: v }] : [])]; }
@@ -2785,7 +2792,7 @@ function acceptSuggestion(s, g) {
   if (g.type === 'fact') { const f = { ...entry(g.text), pinned: !!g.pinned }; s.facts.push(f); g.refId = f.id; }
   else if (g.type === 'knowledge' && c) { const k = entry(g.text); c.knowledge.push(k); g.refId = k.id; }
   else if (g.type === 'scene') { g.prev = s.scene[g.field]; s.scene[g.field] = g.text; shiftAt(s, g, g.prev, g.text); }
-  else if (g.type === 'present' && c) c.present = g.value;
+  else if (g.type === 'present' && c) { c.present = g.value; markSeen(s, g); }
   else if (g.type === 'bond' && c) { g.prev = bondGet(c, g); bondSet(c, g, g.text); }
   else if (g.type === 'tidy') swapEntries(s, g, g.old, g.entries);
   else if (g.type === 'life' && c) { const k = { ...entry(g.text), life: true }, old = c.knowledge.filter(x => x.life); if (old.length >= LIFE_KEEP) { g.dropped = copy(old[0]); c.knowledge = c.knowledge.filter(x => x !== old[0]); } c.knowledge.push(k); g.refId = k.id; }
@@ -2849,7 +2856,7 @@ function undoSuggestion(s, g) {
     if (g.dropped && !c.knowledge.some(k => k.id === g.dropped.id)) c.knowledge.unshift(g.dropped); delete g.dropped;      // the oldest off-screen note had made room
   }
   else if (g.type === 'scene' && s.scene[g.field] === g.text) { s.scene[g.field] = g.prev ?? ''; shiftAt(s, g, g.text, s.scene[g.field]); }
-  else if (g.type === 'present' && c && c.present === g.value) c.present = !g.value;
+  else if (g.type === 'present' && c) { if (c.present === g.value) c.present = !g.value; if (g.seen) { const m = s.messages.find(x => x.id === g.msgId); if (m) m.witnesses = m.witnesses.filter(id => id !== c.id); } delete g.seen; }
   else if (g.type === 'bond' && c && bondGet(c, g) === g.text) bondSet(c, g, g.prev ?? '');
   else if (g.type === 'power') { const p = s.user.powers.find(x => x.id === g.powerId), e = p?.entries.find(x => x.id === g.refId); if (e && !POWER_ENDS[g.event]) p.entries = p.entries.filter(x => x !== e); else if (e && e.state === g.event) e.state = g.prev || 'active'; }
   else if (g.type === 'grow' && c) takeGain(g, c);
@@ -4916,7 +4923,7 @@ function testStory() {
 }
 const testIdle = async () => { for (let i = 0; i < 1500 && (run || background.size); i++) await new Promise(z => setTimeout(z, 200)); };
 async function testSay(text, cheat) { $('#input').value = text; if (cheat) showCheat(true, cheat); const n = story.messages.length; await send(); await testIdle(); if (story.messages.length < n + 2) throw new Error('no reply'); }
-const BUILD = 22;      // goes up when prompts change, so that results can be compared
+const BUILD = 23;      // goes up when prompts change, so that results can be compared
 const TEST_STEPS = [
   ['relationships', async () => { await workOutBonds(); }],
   ['power', async () => { const p = readPower({ idea: 'Whenever I seal a deal with a handshake, I get a part of what the other person can do. Nobody else knows.' }); story.user.powers.push(p); await workOutPower(story, p, () => save(), () => {}, (x, bad) => { if (bad) throw new Error(x); }); if (!p.rules.trim() && !story.user.powers[0].rules.trim()) throw new Error('no rules'); }],
