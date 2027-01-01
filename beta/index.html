@@ -483,6 +483,17 @@ async function vaultLook() {
 }
 const oldEntries = () => { const l = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (isBig(k)) l.push([k, localStorage.getItem(k)]); } return l; };
 const parsed = (t, d) => { try { return JSON.parse(t) ?? d; } catch { return d; } };
+/* Before anything moves to the big storage: a file with all stories and scenarios goes to the downloads. Once only, also if
+   the move fails and is tried again. A file that cannot be written never stops the page. */
+const BACKED = PRE + 'backedup';
+function backupFirst() {
+  if (!storageOk || !globalThis.indexedDB || localStorage.getItem(MOVED) || localStorage.getItem(BACKED)) return false;
+  try {
+    const old = oldEntries(), list = old.filter(([k]) => k.startsWith(K.story(''))).map(x => parsed(x[1], null)).filter(Boolean), scen = arr(parsed(localStorage.getItem(K.templates), []));
+    if (!list.length && !scen.length) return false;
+    download('roleplay backup ' + new Date().toISOString().slice(0, 10) + '.json', exportText(list, scen)); localStorage.setItem(BACKED, String(Date.now())); return true;
+  } catch (e) { console.warn('backup', e); return false; }
+}
 /* An older version of the engine was still open somewhere, or was used once more, after everything had moved. Its changes come along,
    and if the same story was changed on both sides, both are kept. */
 function catchUp(all, t) {
@@ -4781,6 +4792,7 @@ if (innerWidth < 900) settings.panelOpen = false;
 async function start() {
   const shut = on => { for (const q of ['header', 'main']) $(q).inert = on; }, box = (...kids) => h('div', { id: 'opening', role: 'status' }, kids); shut(true);
   const wait = box('Opening your stories...'), timer = setTimeout(() => document.body.append(wait), 400); let failed = false;
+  const backed = backupFirst();
   try { await vaultStart(); } catch (e) { console.warn('vault', e); vault.channel?.close(); vault.channel = null; failed = true; }
   clearTimeout(timer); wait.remove();
   if (failed && storageOk && localStorage.getItem(MOVED)) await new Promise(go => {      // never quietly go on with old copies, that would make two versions of a story
@@ -4799,6 +4811,7 @@ async function start() {
   story = loadStory(index[0].id);
   shut(false); ready = true; renderPanel(); renderAll(true);
   if (vault.note) showError(vault.note);
+  if (backed && vault.on) toast('Your stories now have much more room. A backup file is in your downloads, and the old copy stays in this browser too.');
   if (firstBeta && (await liveData()).json('index').length) await showCopy();
   if (store.get(K.key) && settings.fairFast) fetchModels().catch(() => {});   // prices for the provider limit
   if (cloudOn()) cloudSync();

@@ -33,6 +33,11 @@ with sync_playwright() as p:
     ok('backup untouched',g.evaluate("o=>Object.keys(o).every(k=>localStorage[k]===o[k])",o));ok('same text',g.evaluate(SAVED,P+'story.B')==o[P+'story.B'])
     g.evaluate("()=>{story.title='NEW';save();removeStory('B')}");g.evaluate(DONE);g.reload()
     ok('second start reads the vault',g.evaluate("()=>story.title=='NEW'&&index.length==1"));ok('deleted stays deleted',g.evaluate("()=>!loadStory('B')&&!!localStorage[PRE+'story.B']"))
+    # a backup file before anything moves
+    o=old([('A',100),('B',50)]);o[P+'apikey']='sk-secret-123456789';o[P+'story.B']=o[P+'story.B'].replace('"TB"','"TB sk-secret-123456789"');c2=ctx(o);g2=c2.new_page();dl=[];g2.on('download',lambda d:dl.append(d));g2.goto(URL);g2.wait_for_timeout(300)
+    tx=open(dl[0].path(),encoding='utf-8').read() if dl else '';ok('backup file, once',len(dl)==1 and dl[0].suggested_filename.startswith('roleplay backup'));ok('no key in it','sk-secret' not in tx)
+    ok('can be loaded again',g2.evaluate("t=>{const r=readSave(t);return r.stories.length==2&&r.stories.some(x=>x.title=='TA'&&x.messages.length==loadStory('A').messages.length)}",tx));ok('user is told',g2.evaluate("()=>$('#toast').textContent.includes('downloads')"))
+    g2.reload();g2.wait_for_timeout(200);ok('not again',len(dl)==1);c3=ctx();g3=c3.new_page();d3=[];g3.on('download',lambda d:d3.append(d));g3.goto(URL);g3.wait_for_timeout(200);ok('nothing for a new user',d3==[]);c2.close();c3.close()
     # closing at once
     g.evaluate("()=>{story.title='LAST SECOND';save()}");g.close();g=tab(c);ok('closed before the timer',g.evaluate("()=>story.title")=='LAST SECOND')
     g.evaluate("()=>{vault.db.transaction=()=>({objectStore:()=>({put(){},delete(){}})});addStory(blankStory('KILLED'));story.title='LATE';save();}");g.evaluate("()=>{flush();keepLate()}");g.close()
