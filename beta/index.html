@@ -539,6 +539,15 @@ function save(s = story) {
 function flush() { for (const id of [...saveTimers.keys()]) if (cache.has(id)) writeStory(cache.get(id)); }
 const saveSettings = () => { store.set(K.settings, JSON.stringify(settings)); cloudSoon(); };
 
+/* Data that only serves to look into old replies: who cost what, and the drafts. Nothing in the story needs it. */
+function slim(s) { s.messages.slice(0, -20).forEach(m => { delete m.trace; if (m.cost) delete m.cost.calls; }); return s; }
+/* Is there room for so many more characters? If not, the stories of this version are slimmed first. Stories of the other version are never touched. */
+function makeRoom(size) {
+  const fits = () => roomFor(K.story('new'), 'x'.repeat(size)); if (fits()) return true;
+  for (const x of [...index].sort((a, b) => (store.get(K.story(b.id)) || '').length - (store.get(K.story(a.id)) || '').length)) { const s = loadStory(x.id); if (!s || held.has(x.id)) continue; slim(s); writeStory(s); if (fits()) return true; }
+  return false;
+}
+const noRoom = () => { const big = index.map(x => [x.title, (store.get(K.story(x.id)) || '').length]).sort((a, b) => b[1] - a[1]).slice(0, 3); return `The storage of ${BETA ? 'the test version' : 'this browser'} is full. Delete a story${BETA ? ' here (your normal version keeps its own)' : ' you no longer need, after exporting it'}. The biggest: ${big.map(([n, x]) => `${n} (${Math.max(1, Math.round(x / 1000))} KB)`).join(', ')}.${BETA ? (n => ` The normal version uses ${Math.round(n / 1000)} KB.`)(Object.keys(localStorage).filter(k => k.startsWith(LIVE_PRE)).reduce((a, k) => a + localStorage.getItem(k).length, 0)) : ''}`; };
 function addStory(s) { cache.set(s.id, s); index.unshift({ id: s.id, title: s.title, updatedAt: s.updatedAt }); writeStory(s); }
 function loadStory(id) {
   if (cache.has(id)) return cache.get(id);
@@ -3010,6 +3019,8 @@ async function runFresh(orig, kept) {
     if (!isAbort(e)) showError(`No fresh story was created, and nothing was changed. ${e.message}.${cost.total ? ` The attempt cost ${money2(cost.total)}.` : ''}`, () => runFresh(orig, kept)); else toast('Stopped. No fresh story was created.');
   }
 }
+/* A fresh story is much smaller than the old one. With a reserve for longer cards. */
+const freshSize = (s, n) => JSON.stringify({ ...s, messages: n ? s.messages.slice(-n).map(m => m.text) : [], suggestions: [], review: null }).length + 60000;
 function showFresh() {
   const s = story, all = s.messages.length; if (!all) return toast('This story has only just begun.'); if (background.has('fresh')) return toast('A fresh story is already being written.');
   const model = settings.steps.fresh.model, most = Math.min(10, all), size = h('input', { type: 'range', min: 0, max: most, step: 1, value: Math.min(2, most), 'aria-label': 'Number of messages' }), label = h('b'), price = h('p', { class: 'hint', role: 'status' });
@@ -3021,7 +3032,7 @@ function showFresh() {
   openDialog('Continue in a fresh story', h('p', {}, 'A strong model reads the whole story once and writes clean records: who everyone is, what they remember, the facts and a new summary. You get a new story that goes on from this moment, and the original stays as it is.'),
     h('label', { class: 'f' }, label, size), h('p', { class: 'hint' }, 'Fewer messages mean fewer old habits, because the model copies the latest passages.'), price,
     s.user.secret.trim() && h('p', { class: 'flag' }, secretOut(s) ? `Parts of your secret seem to have come out in the story. The model does not know your secret, only what was said aloud. So look at the memories of the people who found out, afterwards.` : 'The model does not see your secret. If somebody found it out in the story, look at their memories afterwards.'),
-    h('div', { class: 'row' }, btn('Write the fresh story', () => { if (run || background.size) return toast('One moment, the last reply is still being recorded.'); if (!roomFor(K.story('x'), JSON.stringify(s))) return showError('There is no room for another story. Delete one first.'); const n = +size.value; $('#dlg').close(); runFresh(s, n); }, 'primary')));
+    h('div', { class: 'row' }, btn('Write the fresh story', () => { if (run || background.size) return toast('One moment, the last reply is still being recorded.'); const n = +size.value; if (!makeRoom(freshSize(s, n))) { $('#dlg').close(); return showError(noRoom()); } $('#dlg').close(); runFresh(s, n); }, 'primary')));
   show(); if (!prices.get(model)) fetchModels().then(() => { if (price.isConnected) show(); }).catch(() => {});
 }
 /* The report, without spoilers: numbers, codes and names only. */
@@ -4203,8 +4214,8 @@ function showCopy() {
     (l.length > 0 || t.length > 0) && btn('Copy', () => {
       const ids = which.get(), got = [], full = []; $('#dlg').close();
       for (const x of l) if (ids.includes(x.id)) try {
-        const s = normStory(JSON.parse(localStorage.getItem(LIVE_PRE + 'story.' + x.id))); s.id = uid(); s.updatedAt = Date.now(); s.messages.slice(0, -20).forEach(m => delete m.trace);
-        if (!roomFor(K.story(s.id), JSON.stringify(s))) { full.push(s.title); continue; } addStory(s); got.push(s);
+        const s = normStory(JSON.parse(localStorage.getItem(LIVE_PRE + 'story.' + x.id))); s.id = uid(); s.updatedAt = Date.now(); slim(s);
+        if (!makeRoom(JSON.stringify(s).length)) { full.push(s.title); continue; } addStory(s); got.push(s);
       } catch { full.push(x.title); }
       if (ids.includes('*')) { templates = [...templates, ...t.flatMap(x => { try { return [readScenario(x)]; } catch { return []; } })]; saveTemplates(); }
       if (got.length) { for (const x of [...index]) { const s = loadStory(x.id); if (s?.fresh && s.fresh === s.updatedAt) { if (story === s) story = null; removeStory(x.id); } } openStory(got[0].id); }
@@ -4448,7 +4459,7 @@ function testStory() {
 }
 const testIdle = async () => { for (let i = 0; i < 1500 && (run || background.size); i++) await new Promise(z => setTimeout(z, 200)); };
 async function testSay(text, cheat) { $('#input').value = text; if (cheat) showCheat(true, cheat); const n = story.messages.length; await send(); await testIdle(); if (story.messages.length < n + 2) throw new Error('no reply'); }
-const BUILD = 13;      // goes up when prompts change, so that results can be compared
+const BUILD = 14;      // goes up when prompts change, so that results can be compared
 const TEST_STEPS = [
   ['relationships', async () => { await workOutBonds(); }],
   ['power', async () => { const p = readPower({ idea: 'Whenever I seal a deal with a handshake, I get a part of what the other person can do. Nobody else knows.' }); story.user.powers.push(p); await workOutPower(story, p, () => save(), () => {}, (x, bad) => { if (bad) throw new Error(x); }); if (!p.rules.trim() && !story.user.powers[0].rules.trim()) throw new Error('no rules'); }],
