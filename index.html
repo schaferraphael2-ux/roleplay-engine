@@ -1352,6 +1352,19 @@ const powerTask = s => `
   An offer, a plan, a negotiation or a joke is not a deal yet. Something that is already in the list has not started again. Using a power changes nothing unless the rules say so. "sure" is true only if the passage and the rules leave no doubt.
   Powers are private: never write into facts or knowledge how they work or that they exist, except what a witness really saw or was told.
 `;
+/* A message in which the user leaves one group and reaches another has two halves, and each group only knows its own. */
+function halves(s, m, reply) {
+  const x = m?.role === 'user' && m.split; if (!x || !x.moved && !x.left.length) return null;
+  const first = m.witnesses.filter(id => !(x.unsure && x.left.includes(id))), before = visible(m.text.slice(0, x.at)), mine = visible(m.text.slice(x.at)); if (!before || first.every(id => reply.witnesses.includes(id)) && reply.witnesses.every(id => first.includes(id))) return null;
+  return { first, before, mine, after: mine + ' ' + reply.text };
+}
+/* Does this statement come from the first half? Words of both halves do not count, and what the user said must have been said there. */
+function fromFirst(s, h, text) {
+  const stem = w => w.length > 4 ? w.replace(/(?:ing|ed|es|s)$/, '') : w, set = x => new Set(normWords(x).filter(w => w.length > 2 && !PLAIN.has(w)).map(stem)), a = set(h.before), b = set(h.after), names = new Set(normWords(s.user.name).map(stem)), t = [...set(text)].filter(w => !names.has(w));
+  const said = new RegExp(`^(?:${[s.user.name, s.user.name.split(/\\s+/)[0]].map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\s+(?:said|says|told|asked|asks|promised|offered|claimed|admitted|sagt|sagte|fragt|fragte|versprach|erzählte)`, 'iu').test(text.trim());
+  if (said && spoken(h.before) && !spoken(h.mine)) return true;
+  const only = (x, y) => t.filter(w => x.has(w) && !y.has(w)).length; return only(a, b) > only(b, a);
+}
 /* Has the scene check already moved the clock for this message? Then the reply must not move it a second time. */
 const clockMoved = m => { const v = m?.role === 'user' && m.move; return !!v && (v.before.date !== v.after.date || !!m.skip && v.before.time !== v.after.time); };
 /* Numbers for the entries the archivist may correct: facts, and what the witnesses know. */
@@ -1408,7 +1421,7 @@ ${powers(s).length ? `ACTIVE ENTRIES OF THE POWERS\n${openEntries(s).map(([p, e]
 SHORTLY BEFORE, already recorded, only to understand the new passage
 ${(i => s.messages.slice(0, i < 0 ? undefined : i))(s.messages.findIndex(m => m.id === (userMsg || reply).id)).slice(-3).map(m => line(s, m)).filter(Boolean).join('\n\n') || '(nothing)'}
 
-` : ''}WITNESSES OF THE NEW PASSAGE: ${seen.join(', ') || 'nobody'}
+` : ''}WITNESSES OF THE NEW PASSAGE: ${seen.join(', ') || 'nobody'}${(h => h ? `\nATTENTION, two places: the first half of what ${s.user.name} did was perceived only by ${h.first.map(id => nameOf(s, id)).filter(Boolean).join(', ') || 'nobody'}, the rest only by the witnesses above. Everyone learns only from their own half, and both groups may be named in "who".` : '')(halves(s, userMsg, reply))}
 
 NEW PASSAGE
 ${[userMsg && (userMsg.split ? witnessedLines(s, userMsg).join('\n') : line(s, userMsg)), line(s, reply)].filter(Boolean).join('\n\n')}` }];
@@ -2246,8 +2259,12 @@ function toSuggestions(s, reply, v, open = [], refs = new Map()) {
   const kn = [];                               // accepts [{who, text, sure}] and {"Name": ["..."]}
   if (Array.isArray(v.knowledge)) for (const k of v.knowledge) { if (k && typeof k === 'object') for (const w of arr(k.who || k.character || k.name)) kn.push([w, k]); }
   else for (const [name, items] of Object.entries(v.knowledge || {})) for (const k of arr(items)) kn.push([name, k]);
+  const h = halves(s, s.messages[s.messages.findIndex(m => m.id === reply.id) - 1], reply), early = new Map();
+  if (h) for (const [name, k] of kn) { const x = txt(k); if (x && fromFirst(s, h, x)) early.set(x, [...(early.get(x) || []), find(name)?.id]); }
+  // What only the first group heard goes to them, also if the answer names just the people of the second half.
+  for (const [x, ids] of early) if (!ids.some(id => h.first.includes(id))) for (const id of h.first) { const c = s.characters.find(y => y.id === id); if (c) kn.push([c.name, { text: x, sure: kn.some(y => txt(y[1]) === x && isSure(y[1])) }]); }
   for (const [name, k] of kn) {
-    const c = find(name), t = c && hideNames(s, c, txt(k), [c.card, ...c.knowledge.map(y => y.text), reply.text].join('\n')); if (!t || !c || !reply.witnesses.includes(c.id)) continue;   // only witnesses can learn something
+    const c = find(name), t = c && hideNames(s, c, txt(k), [c.card, ...c.knowledge.map(y => y.text), reply.text].join('\n')); if (!t || !c || !(early.has(txt(k)) ? h.first : reply.witnesses).includes(c.id)) continue;   // only witnesses can learn something
     if (!known('knowledge', c.id, t, c.knowledge)) add({ type: 'knowledge', charId: c.id, text: t }, isSure(k));
   }
   for (const x of arr(v.powers)) if (x && typeof x === 'object') {
@@ -4134,7 +4151,7 @@ function testStory() {
 }
 const testIdle = async () => { for (let i = 0; i < 1500 && (run || background.size); i++) await new Promise(z => setTimeout(z, 200)); };
 async function testSay(text, cheat) { $('#input').value = text; if (cheat) showCheat(true, cheat); const n = story.messages.length; await send(); await testIdle(); if (story.messages.length < n + 2) throw new Error('no reply'); }
-const BUILD = 8;      // goes up when prompts change, so that results can be compared
+const BUILD = 9;      // goes up when prompts change, so that results can be compared
 const TEST_STEPS = [
   ['relationships', async () => { await workOutBonds(); }],
   ['power', async () => { const p = readPower({ idea: 'Whenever I seal a deal with a handshake, I get a part of what the other person can do. Nobody else knows.' }); story.user.powers.push(p); await workOutPower(story, p, () => save(), () => {}, (x, bad) => { if (bad) throw new Error(x); }); if (!p.rules.trim() && !story.user.powers[0].rules.trim()) throw new Error('no rules'); }],
