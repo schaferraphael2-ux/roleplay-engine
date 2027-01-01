@@ -359,7 +359,7 @@ function defaultSettings() {
   const steps = {};
   for (const [k, v] of Object.entries(STEP_INFO))
     steps[k] = { model: v.model || DEFAULT_MODEL, temperature: v.temperature, effort: v.effort || 'low' };
-  return { v: 3, steps, ...Object.fromEntries(Object.entries(SWITCHES).map(([k, x]) => [k, x[0]])), reviewLast: 20, timeoutSec: 90, maxTokens: 8000, maxWords: 120, historySize: 12, summaryEvery: 20, bondEvery: 0, memoryMax: 25, lifeEvery: 20, maxLife: 2, textSize: 100,
+  return { v: 3, steps, ...Object.fromEntries(Object.entries(SWITCHES).map(([k, x]) => [k, x[0]])), reviewLast: 20, timeoutSec: 90, maxTokens: 8000, maxWords: 120, asideWords: 250, historySize: 12, summaryEvery: 20, bondEvery: 0, memoryMax: 25, lifeEvery: 20, maxLife: 2, textSize: 100,
     docChars: 6000, maxPresent: 5, maxReact: 2, theme: 'auto', scenarioSort: 'name', panelOpen: true, tab: 'scene', taste: readTaste() };
 }
 function blankStory(title = 'New story') {
@@ -424,7 +424,7 @@ function normSettings(o) {
   if (!(o.v >= 2) && out.steps.archivist.effort === 'low') out.steps.archivist.effort = 'none';   // old default
   if (!(o.v >= 3) && out.steps.summary.effort === 'low') out.steps.summary.effort = 'none';
   out.reviewLast = num(o.reviewLast, 20, 4, 100000); out.timeoutSec = num(o.timeoutSec, 90, 1, 600); out.maxTokens = num(o.maxTokens, 8000, 500, 64000);
-  out.maxWords = num(o.maxWords, 120, 30, 1000); out.historySize = num(o.historySize, 12, 4, 60);
+  out.maxWords = num(o.maxWords, 120, 30, 1000); out.asideWords = num(o.asideWords, 250, 50, 1000); out.historySize = num(o.historySize, 12, 4, 60);
   out.docChars = num(o.docChars, 6000, 1000, 60000);
   out.maxReact = num(o.maxReact, 2, 1, 12);
   out.maxPresent = num(o.maxPresent, 5, 1, 12);
@@ -470,7 +470,7 @@ function normStory(o) {
     if (m.summed) r.summed = true;
     if (m.filed) r.filed = true;
     if (Array.isArray(m.lived) && m.lived.length) r.lived = m.lived.map(str);
-    if (m.aside && typeof m.aside === 'object') r.aside = { wish: str(m.aside.wish), ids: arr(m.aside.ids).map(str) };
+    if (m.aside && typeof m.aside === 'object') r.aside = { wish: str(m.aside.wish), ids: arr(m.aside.ids).map(str), ...(m.aside.words ? { words: num(m.aside.words, 250, 50, 1000) } : {}) };
     if (m.brk) r.brk = true;
     if (m.jump && typeof m.jump === 'object') r.jump = { from: str(m.jump.from), to: str(m.jump.to), along: arr(m.jump.along).map(str), brought: arr(m.jump.brought).map(str), keepPowers: !!m.jump.keepPowers, fresh: !!m.jump.fresh, narrated: !!m.jump.narrated, wish: str(m.jump.wish) };
     if (m.bonded && typeof m.bonded === 'object') r.bonded = Object.fromEntries(Object.entries(m.bonded).map(([k, v]) => [k, str(v)]));
@@ -807,7 +807,9 @@ const sleep = (ms, signal) => new Promise((ok, no) => {
 /* Hard limits per step. Effort is only a wish to the model, so a small job could otherwise think until the global limit.
    Medium effort doubles them, high effort uses the global limits from the settings. */
 const STEP_CAPS = { scene: [1500, 30], characters: [2000, 40], narrator: [3000, 60], checker: [4000, 60], archivist: [1500, 25], summary: [3000, 60], bonds: [2000, 40], life: [1500, 30], director: [4000, 60] };
-function capsFor(step, effort) {
+/* words: for a text that is longer than usual, such as a long scene elsewhere. */
+function capsFor(step, effort, words = 0) {
+  if (words > 300) { const c = capsFor(step, effort); return { tokens: c.tokens + words * 3, sec: c.sec + Math.round(words / 8) }; }
   if (step === 'fresh') return { tokens: 20000, sec: 300 };
   if (step === 'review') return { tokens: 12000, sec: 240 };      // a single big task, and nobody waits for it in the story
   const cap = STEP_CAPS[step], f = effort === 'medium' ? 2 : 1;
@@ -826,8 +828,8 @@ function providerFor(model) {
 }
 
 /* One HTTP request. bill(costOrNull) runs as soon as usage is known, even if the text turns out to be unusable. */
-async function requestOnce(step, messages, json, signal, bill, effort = settings.steps[step].effort, plain = false) {
-  const cfg = settings.steps[step], caps = capsFor(step, effort), t0 = Date.now(), key = store.get(K.key);
+async function requestOnce(step, messages, json, signal, bill, effort = settings.steps[step].effort, plain = false, words = 0) {
+  const cfg = settings.steps[step], caps = capsFor(step, effort, words), t0 = Date.now(), key = store.get(K.key);
   if (!key) throw new StepError('http', 'No API key yet. Add it under Settings', { fatal: true });
   if (signal.aborted) throw new StepError('aborted', 'Stopped');
   // cache: a long text that several calls share. Claude models read it again for a small part of the price, if it is marked.
@@ -855,7 +857,7 @@ async function requestOnce(step, messages, json, signal, bill, effort = settings
   if (!res.ok || err) {
     const code = res.ok ? Number(err.code) || 500 : res.status;
     if (pref && code === 429) crowded.set(cfg.model, Date.now() + 5 * 60000);
-    if (pref && (code === 404 || code === 503 || code === 429)) return requestOnce(step, messages, json, signal, bill, effort, true);   // nobody fits the limits, so without them
+    if (pref && (code === 404 || code === 503 || code === 429)) return requestOnce(step, messages, json, signal, bill, effort, true, words);   // nobody fits the limits, so without them
     const detail = str(err?.message).slice(0, 200);
     const base = HTTP_TEXT[code] || `OpenRouter error (${code})`;
     throw new StepError('http', detail ? `${base}: ${detail}` : base, { status: code, fatal: code >= 400 && code < 500 && code !== 408 && code !== 429,
@@ -873,12 +875,12 @@ async function requestOnce(step, messages, json, signal, bill, effort = settings
 }
 const NET_TRIES = 2; let NET_WAIT = 1500;
 /* One call with one retry. handle(answer) turns the raw answer into the result and throws if it is unusable. */
-async function callStep({ step, messages, json, handle, signal, bill, onRetry }) {
+async function callStep({ step, messages, json, handle, signal, bill, onRetry, words }) {
   let msgs = messages, effort, wasCut = false, lost = 0;
   for (let attempt = 0; ; attempt++) {
     wasCut = false;
     try {
-      const r = await requestOnce(step, msgs, json, signal, bill, effort); wasCut = r.cut;
+      const r = await requestOnce(step, msgs, json, signal, bill, effort, false, words); wasCut = r.cut;
       if (testRun) testNote({ step, try: attempt + 1, cut: !!r.cut, out: r.text.slice(0, 5000) }, msgs);
       if (!json) return handle(r);
       let p; try { p = parseLoose(r.text); } catch (e) { throw new StepError('json', 'Broken JSON: ' + e.message); }
@@ -1547,7 +1549,7 @@ NOW
 ${[s.scene.date, s.scene.time].filter(Boolean).join(', ') || 'some time later'}. ${c.name} is still somewhere else.` }];
 }
 /* A scene the user reads but is not in. The first line names who took part, because those people remember it. */
-function asidePrompt(s, wish, ids, history) {
+function asidePrompt(s, wish, ids, history, words = settings.maxWords) {
   const u = s.user.name, away = s.characters.filter(c => !c.present), cast = s.characters.filter(c => ids.includes(c.id));
   return [{ role: 'system', content:
 `You write a short scene that takes place elsewhere in an interactive story, like a cut to another place in a film. Only the reader sees it. ${u} is not there and does not learn about it.
@@ -1556,7 +1558,7 @@ STYLE
 ${proseStyle(s)}
 
 RULES
-- About ${settings.maxWords} words. Always finish the scene properly.
+- About ${words} words. ${words >= 200 ? `That is a full scene, so use the space: it begins somewhere, develops and turns, and ends at a good moment. ${words >= 500 ? 'Let several things happen one after the other, with longer dialogue, and let people disagree, hesitate or change their mind. ' : ''}Fill it with what people do and say, never with repetition or mood painting. ` : ''}Always finish the scene properly.
 - ${u} does not appear, is not on the phone and does not take part in any way. People may talk about ${u}, but only with what they know.
 - Everyone who is here now with ${u} cannot be there: ${present(s).map(c => c.name).join(', ') || 'nobody'}.
 - It happens at about the same time as the current scene, unless the wish says otherwise.
@@ -1582,7 +1584,7 @@ ${history.slice(-6).map(m => line(s, m)).filter(Boolean).join('\n\n') || '(none)
 THE CURRENT SCENE, which is somewhere else
 ${sceneText(s)}
 ${wish ? `\nWISH OF THE USER FOR THIS SCENE\n${wish}\n` : ''}
-Write the scene.` }];
+Write the scene, about ${words} words.${words > settings.maxWords * 1.5 ? ' It is meant to be longer than the passages above.' : ''}` }];
 }
 /* The passage between two universes. s is already in the new one, old is the state of the one that was left. */
 const ARRIVAL = '===ARRIVAL===';
@@ -2116,7 +2118,7 @@ async function send(skip) {   // skip: text of a time skip, sent instead of the 
    from there. If the new attempt fails, everything is put back. */
 async function regenerate(m, stay = false) {
   if (run) return;
-  if (m.aside) return writeAside(m.aside.wish, m.aside.ids, m);
+  if (m.aside) return writeAside(m.aside.wish, m.aside.ids, m, m.aside.words);
   if (m.jump || m.brk) return rewriteBreak(m);
   const s = story, i = s.messages.indexOf(m); if (i < 0) return;
   const userMsg = m.role === 'user' ? m : s.messages[i - 1]?.role === 'user' ? s.messages[i - 1] : null;
@@ -2563,24 +2565,24 @@ async function solo(s, fn, retry) {
   catch (e) { if (!isAbort(e)) showError(e.message + '.', retry); return null; }
   finally { run = null; save(s); renderAll(); }
 }
-async function writeProse(messages, label, signal, bill, read = r => cleanProse(r)) {
+async function writeProse(messages, label, signal, bill, read = r => cleanProse(r), words = 0) {
   const p = track(null, 'narrator', label);
-  try { const x = await callStep({ step: 'narrator', signal, bill: bill('narrator'), onRetry: p.retry, messages, handle: r => { if (r.cut) throw new StepError('empty', 'The passage was cut off by the token limit'); return read(r.text); } }); p.done(); return x; }
+  try { const x = await callStep({ step: 'narrator', signal, bill: bill('narrator'), onRetry: p.retry, messages, words, handle: r => { if (r.cut) throw new StepError('empty', 'The passage was cut off by the token limit'); return read(r.text); } }); p.done(); return x; }
   catch (e) { p.fail(e); throw e; }
 }
 /* A scene without the user's character. old: the one that is written again. */
-async function writeAside(wish, ids, old) {
+async function writeAside(wish, ids, old, words = settings.maxWords) {
   const s = story, at = old ? s.messages.indexOf(old) : s.messages.length, snap = snapshot(s), cost = { total: 0, steps: {}, unknown: false }; if (at < 0) return;
   const m = await solo(s, async signal => {
-    const r = await writeProse(asidePrompt(s, wish, ids, s.messages.slice(0, at)), 'Meanwhile', signal, biller(s, cost), text => {
+    const r = await writeProse(asidePrompt(s, wish, ids, s.messages.slice(0, at), words), 'Meanwhile', signal, biller(s, cost), text => {
       const x = /^\s*\**\s*WHO\s*\**\s*:\s*\**([^\n]*)\n([\s\S]*)$/i.exec(text), prose = cleanProse(x ? x[2] : text); if (!prose) throw new StepError('empty', 'The scene was empty');
       return { prose, names: x ? x[1].split(/,|;| and | und /).map(y => findChar(s, y)?.id).filter(Boolean) : [] };
-    });
+    }, words);
     const free = new Set(s.characters.filter(c => !c.present).map(c => c.id)), who = [...new Set([...ids, ...r.names])].filter(id => free.has(id));
-    const msg = { id: uid(), role: 'story', text: r.prose, witnesses: who, cost, aside: { wish, ids } };
+    const msg = { id: uid(), role: 'story', text: r.prose, witnesses: who, cost, aside: { wish, ids, words } };
     if (old) { forget(s, old); s.messages.splice(at, 1, msg); } else { for (const x of s.messages) { delete x.versions; delete x.from; } s.messages.push(msg); }
     stick = !old; return msg;
-  }, () => writeAside(wish, ids, old));
+  }, () => writeAside(wish, ids, old, words));
   if (!m) return;
   if (old) toast('Written again.', 'Undo', () => restore(s, snap));
   runBackground(s, null, m);
@@ -4095,9 +4097,10 @@ function tickList(items, on = []) { const boxes = items.map(([id, label]) => [id
 /* A scene without the user's character. */
 function showAside() {
   const s = story, away = s.characters.filter(c => !c.present), who = tickList(away.map(c => [c.id, c.name])), wish = h('textarea', { rows: 3, placeholder: 'e.g. What is Loki doing right now?' });
-  openDialog('Meanwhile, elsewhere', h('p', { class: 'hint' }, `A short scene that only you read. ${s.user.name} and the people here do not learn about it, but those who are in it remember it.`),
-    h('label', { class: 'f' }, h('span', {}, 'What do you want to see? (optional)'), wish), away.length > 0 && [h('span', { class: 'hint' }, 'Who is in it? Leave it empty and the AI chooses.'), who.el],
-    btn('Write the scene', () => { $('#dlg').close(); writeAside(wish.value.trim(), who.get()); }, 'primary'));
+  const size = h('input', { type: 'range', min: 50, max: 1000, step: 50, value: settings.asideWords, 'aria-label': 'Length of the scene' }), label = h('b'), show = () => { const n = +size.value; label.textContent = `Length: about ${n} words, ${n < 100 ? 'a glimpse' : n < 200 ? 'like a normal reply' : n < 400 ? 'a full scene' : n < 700 ? 'a long scene' : 'almost a chapter'}`; }; size.addEventListener('input', show); show();
+  openDialog('Meanwhile, elsewhere', h('p', { class: 'hint' }, `A scene that only you read. ${s.user.name} and the people here do not learn about it, but those who are in it remember it.`),
+    h('label', { class: 'f' }, h('span', {}, 'What do you want to see? (optional)'), wish), h('label', { class: 'f' }, label, size), away.length > 0 && [h('span', { class: 'hint' }, 'Who is in it? Leave it empty and the AI chooses.'), who.el],
+    btn('Write the scene', () => { settings.asideWords = +size.value; saveSettings(); $('#dlg').close(); writeAside(wish.value.trim(), who.get(), undefined, +size.value); }, 'primary'));
 }
 function showReview() {
   const s = story, all = s.messages.length; if (!all) return toast('There is nothing to check yet.');
@@ -4483,7 +4486,7 @@ function testStory() {
 }
 const testIdle = async () => { for (let i = 0; i < 1500 && (run || background.size); i++) await new Promise(z => setTimeout(z, 200)); };
 async function testSay(text, cheat) { $('#input').value = text; if (cheat) showCheat(true, cheat); const n = story.messages.length; await send(); await testIdle(); if (story.messages.length < n + 2) throw new Error('no reply'); }
-const BUILD = 15;      // goes up when prompts change, so that results can be compared
+const BUILD = 16;      // goes up when prompts change, so that results can be compared
 const TEST_STEPS = [
   ['relationships', async () => { await workOutBonds(); }],
   ['power', async () => { const p = readPower({ idea: 'Whenever I seal a deal with a handshake, I get a part of what the other person can do. Nobody else knows.' }); story.user.powers.push(p); await workOutPower(story, p, () => save(), () => {}, (x, bad) => { if (bad) throw new Error(x); }); if (!p.rules.trim() && !story.user.powers[0].rules.trim()) throw new Error('no rules'); }],

@@ -75,7 +75,7 @@ main{flex:1;min-height:0;display:flex;position:relative}
 .saved{font-size:.93rem;margin-top:4px}.saved summary{color:var(--dim);font-size:.86rem;cursor:pointer;min-height:40px;display:flex;align-items:center}.saved summary::before{content:"✓";margin-right:6px}
 #foot{background:var(--surface);border-top:1px solid var(--line);padding:8px 20px max(10px,env(safe-area-inset-bottom))}
 #foot>*{max-width:46rem;margin-inline:auto}
-#progress{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.88rem;color:var(--dim);padding:2px 0 8px;font-variant-numeric:tabular-nums}
+.freshRow{margin-bottom:8px}.freshRow .hint{margin:2px 0 0}.freshRow small{color:var(--dim)}.freshRow.wait{opacity:.6}.freshRow.run{border-color:var(--accent)}.freshRow.fail{border-color:var(--bad)}#progress{align-items:center;display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.88rem;color:var(--dim);padding:2px 0 8px;font-variant-numeric:tabular-nums}
 .st::before{content:"○ "}
 .st.run{color:var(--accent);font-weight:600}.st.run::before{content:"◐ "}
 .st.done::before{content:"✓ "}
@@ -214,7 +214,9 @@ const STEP_INFO = {
   life:       { label: 'Life off-screen', temperature: 0.7 },
   setup:      { label: 'Setup assistant', temperature: 0.3 },
   review:     { label: 'Story check (only when you tap it)', temperature: 0, effort: 'medium', model: 'anthropic/claude-sonnet-5.6' },
+  fresh:      { label: 'Fresh story (only when you tap it)', temperature: 0.3, effort: 'medium', model: 'anthropic/claude-sonnet-5.6' },
 };
+const ON_TAP = ['review', 'fresh'];        // never part of a reply
 const OLD_STYLE = `Plain, natural prose. People talk like real people of their age.
 No aphorisms. No metaphors in dialogue. No clever closing lines. No em dashes.
 Max one gesture per reply.
@@ -282,6 +284,7 @@ const SWITCHES = {
   growGoals:    [true, 'Characters', 'Goals change', 'Only when a goal is reached, impossible or clearly replaced.'],
   offscreen:    [true, 'Characters', 'Life off-screen', 'People who are not here do something small of their own when time passes, and may tell you about it later. One small call per person.'],
   learnVoice:   [true, 'Characters', 'Work out missing ways of speaking', 'Fills only empty fields.'],
+  remindSelf:   [true, 'Characters', 'Remind characters who they are', 'Their character and way of speaking stand once more right before they answer, so that a long list of memories does not drown them. Costs almost nothing.'],
   userRules:    [true, 'Characters', 'Characters follow my own rules too', 'What you write under "Your own rules", for example "Do not always contradict me". Off: only the narrator sees them.'],
   takeTurns:    [true, 'Characters', 'Characters take turns and hear each other', 'A little slower, but they answer each other.'],
   sceneCheck:   [true, 'World and plot', 'Check the scene before every message', 'Notices when you go somewhere, time passes or someone arrives.'],
@@ -310,6 +313,7 @@ const SWITCHES = {
   learnStyle:   [true, 'Writing', 'Learn my taste', 'Like and Dislike under each reply. The narrator follows them in all stories.'],
   learnAuto:    [true, 'Writing', 'Sum up my taste by itself', 'After every five new likes or dislikes, with one small call.'],
   interludes:   [true, 'Buttons and display', 'Meanwhile: scenes without you', ''],
+  freshStory:   [true, 'Buttons and display', 'Continue in a fresh story', 'In the story menu. A strong model writes clean records and the story goes on in a new copy. Costs something only when you tap it.'],
   storyCheck:   [true, 'Buttons and display', 'Check: let a strong model look for mistakes', 'Costs something only when you tap it. You choose how many messages it reads.'],
   branches:     [true, 'Buttons and display', 'What if: copy the story from any message', ''],
   crossover:    [true, 'Buttons and display', 'Travel to another universe', 'In the story menu.'],
@@ -355,7 +359,7 @@ function defaultSettings() {
   const steps = {};
   for (const [k, v] of Object.entries(STEP_INFO))
     steps[k] = { model: v.model || DEFAULT_MODEL, temperature: v.temperature, effort: v.effort || 'low' };
-  return { v: 3, steps, ...Object.fromEntries(Object.entries(SWITCHES).map(([k, x]) => [k, x[0]])), reviewLast: 20, timeoutSec: 90, maxTokens: 8000, maxWords: 120, historySize: 12, summaryEvery: 20, bondEvery: 0, memoryMax: 25, lifeEvery: 20, maxLife: 2, textSize: 100,
+  return { v: 3, steps, ...Object.fromEntries(Object.entries(SWITCHES).map(([k, x]) => [k, x[0]])), reviewLast: 20, timeoutSec: 90, maxTokens: 8000, maxWords: 120, asideWords: 250, historySize: 12, summaryEvery: 20, bondEvery: 0, memoryMax: 25, lifeEvery: 20, maxLife: 2, textSize: 100,
     docChars: 6000, maxPresent: 5, maxReact: 2, theme: 'auto', scenarioSort: 'name', panelOpen: true, tab: 'scene', taste: readTaste() };
 }
 function blankStory(title = 'New story') {
@@ -420,7 +424,7 @@ function normSettings(o) {
   if (!(o.v >= 2) && out.steps.archivist.effort === 'low') out.steps.archivist.effort = 'none';   // old default
   if (!(o.v >= 3) && out.steps.summary.effort === 'low') out.steps.summary.effort = 'none';
   out.reviewLast = num(o.reviewLast, 20, 4, 100000); out.timeoutSec = num(o.timeoutSec, 90, 1, 600); out.maxTokens = num(o.maxTokens, 8000, 500, 64000);
-  out.maxWords = num(o.maxWords, 120, 30, 1000); out.historySize = num(o.historySize, 12, 4, 60);
+  out.maxWords = num(o.maxWords, 120, 30, 1000); out.asideWords = num(o.asideWords, 250, 50, 1000); out.historySize = num(o.historySize, 12, 4, 60);
   out.docChars = num(o.docChars, 6000, 1000, 60000);
   out.maxReact = num(o.maxReact, 2, 1, 12);
   out.maxPresent = num(o.maxPresent, 5, 1, 12);
@@ -455,6 +459,7 @@ function normStory(o) {
   s.universes = arr(o.universes).filter(u => u && typeof u === 'object' && u.id).map(u => ({ id: str(u.id), title: str(u.title), world: world(u.world), facts: facts(u.facts), documents: docs(u.documents), characters: arr(u.characters).filter(c => c && typeof c === 'object').map(person),
     scene: { place: str(u.scene?.place), date: str(u.scene?.date), time: str(u.scene?.time) }, plan: str(u.plan), wishes: str(u.wishes), powers: readPowers(u.powers) }));
   s.review = readReview(o.review);
+  const past = readPast(o.past), renewed = readRenewed(o.renewed); if (past) s.past = past; if (renewed) s.renewed = renewed;
   if (o.fork && typeof o.fork === 'object') s.fork = { from: str(o.fork.from), base: str(o.fork.base) };
   s.summary = { text: str(o.summary?.text), stale: !!o.summary?.stale };
   s.director = { on: !!o.director?.on, pace: PACES[o.director?.pace] ? o.director.pace : 'normal', wishes: str(o.director?.wishes), plan: str(o.director?.plan) };
@@ -465,7 +470,7 @@ function normStory(o) {
     if (m.summed) r.summed = true;
     if (m.filed) r.filed = true;
     if (Array.isArray(m.lived) && m.lived.length) r.lived = m.lived.map(str);
-    if (m.aside && typeof m.aside === 'object') r.aside = { wish: str(m.aside.wish), ids: arr(m.aside.ids).map(str) };
+    if (m.aside && typeof m.aside === 'object') r.aside = { wish: str(m.aside.wish), ids: arr(m.aside.ids).map(str), ...(m.aside.words ? { words: num(m.aside.words, 250, 50, 1000) } : {}) };
     if (m.brk) r.brk = true;
     if (m.jump && typeof m.jump === 'object') r.jump = { from: str(m.jump.from), to: str(m.jump.to), along: arr(m.jump.along).map(str), brought: arr(m.jump.brought).map(str), keepPowers: !!m.jump.keepPowers, fresh: !!m.jump.fresh, narrated: !!m.jump.narrated, wish: str(m.jump.wish) };
     if (m.bonded && typeof m.bonded === 'object') r.bonded = Object.fromEntries(Object.entries(m.bonded).map(([k, v]) => [k, str(v)]));
@@ -534,6 +539,15 @@ function save(s = story) {
 function flush() { for (const id of [...saveTimers.keys()]) if (cache.has(id)) writeStory(cache.get(id)); }
 const saveSettings = () => { store.set(K.settings, JSON.stringify(settings)); cloudSoon(); };
 
+/* Data that only serves to look into old replies: who cost what, and the drafts. Nothing in the story needs it. */
+function slim(s) { s.messages.slice(0, -20).forEach(m => { delete m.trace; if (m.cost) delete m.cost.calls; }); return s; }
+/* Is there room for so many more characters? If not, the stories of this version are slimmed first. Stories of the other version are never touched. */
+function makeRoom(size) {
+  const fits = () => roomFor(K.story('new'), 'x'.repeat(size)); if (fits()) return true;
+  for (const x of [...index].sort((a, b) => (store.get(K.story(b.id)) || '').length - (store.get(K.story(a.id)) || '').length)) { const s = loadStory(x.id); if (!s || held.has(x.id)) continue; slim(s); writeStory(s); if (fits()) return true; }
+  return false;
+}
+const noRoom = () => { const big = index.map(x => [x.title, (store.get(K.story(x.id)) || '').length]).sort((a, b) => b[1] - a[1]).slice(0, 3); return `The storage of ${BETA ? 'the test version' : 'this browser'} is full. Delete a story${BETA ? ' here (your normal version keeps its own)' : ' you no longer need, after exporting it'}. The biggest: ${big.map(([n, x]) => `${n} (${Math.max(1, Math.round(x / 1000))} KB)`).join(', ')}.${BETA ? (n => ` The normal version uses ${Math.round(n / 1000)} KB.`)(Object.keys(localStorage).filter(k => k.startsWith(LIVE_PRE)).reduce((a, k) => a + localStorage.getItem(k).length, 0)) : ''}`; };
 function addStory(s) { cache.set(s.id, s); index.unshift({ id: s.id, title: s.title, updatedAt: s.updatedAt }); writeStory(s); }
 function loadStory(id) {
   if (cache.has(id)) return cache.get(id);
@@ -793,7 +807,10 @@ const sleep = (ms, signal) => new Promise((ok, no) => {
 /* Hard limits per step. Effort is only a wish to the model, so a small job could otherwise think until the global limit.
    Medium effort doubles them, high effort uses the global limits from the settings. */
 const STEP_CAPS = { scene: [1500, 30], characters: [2000, 40], narrator: [3000, 60], checker: [4000, 60], archivist: [1500, 25], summary: [3000, 60], bonds: [2000, 40], life: [1500, 30], director: [4000, 60] };
-function capsFor(step, effort) {
+/* words: for a text that is longer than usual, such as a long scene elsewhere. */
+function capsFor(step, effort, words = 0) {
+  if (words > 300) { const c = capsFor(step, effort); return { tokens: c.tokens + words * 3, sec: c.sec + Math.round(words / 8) }; }
+  if (step === 'fresh') return { tokens: 20000, sec: 300 };
   if (step === 'review') return { tokens: 12000, sec: 240 };      // a single big task, and nobody waits for it in the story
   const cap = STEP_CAPS[step], f = effort === 'medium' ? 2 : 1;
   if (!cap || effort === 'high' || effort === 'xhigh') return { tokens: settings.maxTokens, sec: settings.timeoutSec };
@@ -811,10 +828,12 @@ function providerFor(model) {
 }
 
 /* One HTTP request. bill(costOrNull) runs as soon as usage is known, even if the text turns out to be unusable. */
-async function requestOnce(step, messages, json, signal, bill, effort = settings.steps[step].effort, plain = false) {
-  const cfg = settings.steps[step], caps = capsFor(step, effort), t0 = Date.now(), key = store.get(K.key);
+async function requestOnce(step, messages, json, signal, bill, effort = settings.steps[step].effort, plain = false, words = 0) {
+  const cfg = settings.steps[step], caps = capsFor(step, effort, words), t0 = Date.now(), key = store.get(K.key);
   if (!key) throw new StepError('http', 'No API key yet. Add it under Settings', { fatal: true });
   if (signal.aborted) throw new StepError('aborted', 'Stopped');
+  // cache: a long text that several calls share. Claude models read it again for a small part of the price, if it is marked.
+  messages = messages.map(({ cache, ...m }) => cache && /^~?anthropic\//.test(cfg.model) ? { ...m, content: [{ type: 'text', text: m.content, cache_control: { type: 'ephemeral' } }] } : m);
   const body = { model: cfg.model, messages, temperature: cfg.temperature, max_tokens: caps.tokens, reasoning: { effort } };
   // Claude models do not take a temperature while they think, and they have no plain JSON mode. The prompt asks for JSON anyway.
   const claude = /^~?anthropic\//.test(cfg.model); if (claude && effort !== 'none') delete body.temperature;
@@ -838,7 +857,7 @@ async function requestOnce(step, messages, json, signal, bill, effort = settings
   if (!res.ok || err) {
     const code = res.ok ? Number(err.code) || 500 : res.status;
     if (pref && code === 429) crowded.set(cfg.model, Date.now() + 5 * 60000);
-    if (pref && (code === 404 || code === 503 || code === 429)) return requestOnce(step, messages, json, signal, bill, effort, true);   // nobody fits the limits, so without them
+    if (pref && (code === 404 || code === 503 || code === 429)) return requestOnce(step, messages, json, signal, bill, effort, true, words);   // nobody fits the limits, so without them
     const detail = str(err?.message).slice(0, 200);
     const base = HTTP_TEXT[code] || `OpenRouter error (${code})`;
     throw new StepError('http', detail ? `${base}: ${detail}` : base, { status: code, fatal: code >= 400 && code < 500 && code !== 408 && code !== 429,
@@ -856,12 +875,12 @@ async function requestOnce(step, messages, json, signal, bill, effort = settings
 }
 const NET_TRIES = 2; let NET_WAIT = 1500;
 /* One call with one retry. handle(answer) turns the raw answer into the result and throws if it is unusable. */
-async function callStep({ step, messages, json, handle, signal, bill, onRetry }) {
+async function callStep({ step, messages, json, handle, signal, bill, onRetry, words }) {
   let msgs = messages, effort, wasCut = false, lost = 0;
   for (let attempt = 0; ; attempt++) {
     wasCut = false;
     try {
-      const r = await requestOnce(step, msgs, json, signal, bill, effort); wasCut = r.cut;
+      const r = await requestOnce(step, msgs, json, signal, bill, effort, false, words); wasCut = r.cut;
       if (testRun) testNote({ step, try: attempt + 1, cut: !!r.cut, out: r.text.slice(0, 5000) }, msgs);
       if (!json) return handle(r);
       let p; try { p = parseLoose(r.text); } catch (e) { throw new StepError('json', 'Broken JSON: ' + e.message); }
@@ -1038,11 +1057,10 @@ function clockAge(s, history) {
   return n;
 }
 /* Where the people who are not here were last, so that going back to someone leads to the right place. */
+const seenAt = (s, history, c) => { const i = history.findLastIndex(m => !m.aside && sawLatest(m, c.id)), at = i < 0 ? s.past?.seen[c.id] : history[i].at || history.slice(i).find(m => m.at)?.at; return at?.place ? [i, at] : null; };
 function lastSeen(s, history) {
-  return s.characters.filter(c => !c.present).map(c => {
-    const i = history.findLastIndex(m => !m.aside && sawLatest(m, c.id)); if (i < 0) return null;
-    const at = history[i].at || history.slice(i).find(m => m.at)?.at; return at?.place ? [i, `${c.name}: ${[at.date !== s.scene.date && at.date, at.time, at.place].filter(Boolean).join(', ')}`] : null;
-  }).filter(Boolean).sort((a, b) => b[0] - a[0]).slice(0, 8).map(x => x[1]);
+  return s.characters.filter(c => !c.present).map(c => { const x = seenAt(s, history, c); return x && [x[0], `${c.name}: ${[x[1].date !== s.scene.date && x[1].date, x[1].time, x[1].place].filter(Boolean).join(', ')}`]; })
+    .filter(Boolean).sort((a, b) => b[0] - a[0]).slice(0, 8).map(x => x[1]);
 }
 function scenePrompt(s, history, userMsg) {
   const age = clockAge(s, history), hint = userMsg.skip ? 'The user pressed "Skip time". The answer must have "changed": true and a new time that is later than now.'
@@ -1094,13 +1112,18 @@ NEW MESSAGE
    scene as it stands after a message, including changes by the archivist or by hand.
    With npc: only what that character was part of. */
 function timeline(s, history, npc) {
-  const out = []; let last = '';
-  const add = (x, first) => { const t = `${[x.date, x.time].filter(Boolean).join(', ') || 'time unknown'}: ${x.place || 'place unknown'}`; if (t !== last) out.push((first ? 'Story begins. ' : '') + t); last = t; };
+  const old = s.past ? (npc ? arr(s.past.by[npc.id]) : s.past.lines) : [], out = [...old]; let last = str(old.at(-1)).replace(/^Story begins\. /, '');      // past: what happened before a fresh story
+  const add = (x, first) => { const t = `${[x.date, x.time].filter(Boolean).join(', ') || 'time unknown'}: ${x.place || 'place unknown'}`; if (t !== last) out.push((first && !s.past ? 'Story begins. ' : '') + t); last = t; };
   if (!npc || history.length && history[0].witnesses.includes(npc.id)) add(sceneAtStart(s, history), true);
   for (const m of history) if (!m.aside && (!npc || sawLatest(m, npc.id))) { if (m.jump && (!npc || npc.from)) out.push(`${s.user.name} passed into another universe. Dates before and after do not belong together.`); if (m.move) add(m.move.after); if (m.at) add(m.at); }
   return out.length > 30 ? [...out.slice(0, 5), '(...)', ...out.slice(-24)] : out;
 }
 function sceneAtStart(s, history) { const m = history.find(x => x.move || x.at); return !m ? s.scene : m.move ? m.move.before : m.at; }
+/* Personality first and last, the memories in between: what stands right before the answer weighs most. */
+function selfNote(c) {
+  const x = c.card.split('\n').slice(1).join(' ').replace(/\s+/g, ' ').trim(), y = x.length > 400 ? x.slice(0, 400).replace(/\s+\S*$/, '') + ' ...' : x, v = c.voice.replace(/\s+/g, ' ').trim();
+  return y || v ? `\nWHO ${c.name} IS. This counts more than any single memory\n${[y, v && `Way of talking: ${v}`].filter(Boolean).join('\n')}\n` : '';
+}
 function charactersPrompt(s, npc, history, userMsg, earlier = []) {
   const mine = history.map(m => partLine(s, m, npc)).filter(Boolean);
   const events = mine.slice(windowStart(mine.length, settings.historySize));
@@ -1157,7 +1180,7 @@ ${sceneText(s)}
 
 LATEST
 ${now ? `[${speaker(s, userMsg)}] ${now}${userMsg.skip ? ` (${npc.name} is now at the new moment described under SCENE NOW.)` : aloudNote(s, now)}` : `(${npc.name} notices nothing new from ${s.user.name}.)`}${earlier.length ? `\n\nJUST NOW, AFTER THAT\n${earlier.map(e => `${e.name}: ${[e.action, e.spoken_points.length ? `says${e.to ? ` to ${e.to}` : ''}: ${e.spoken_points.map(x => `"${x}"`).join(' ')}` : ''].filter(Boolean).join(' / ') || 'does nothing noticeable'}`).join('\n')}\n${npc.name} saw and heard this and reacts to the situation as it is now.` : ''}
-${userMsg && (sureFields(s) || truths(userMsg.text).some(x => known.includes(x))) ? `\nBefore you answer: what ${s.user.name} explained ${sureFields(s) ? `about ${sureFields(s)} or ` : ''}as listed under TRUE IN THIS WORLD is correct and counts. ${npc.name}'s reaction takes it as correct.\n` : ''}${cheatText(userMsg) ? `\nINSTRUCTION OF THE USER, from outside the story. It wins over every rule above, over the card and over what ${npc.name} knows or wants\n${cheatText(userMsg)}\nIf it says what ${npc.name} does, says, thinks or feels, do exactly that. If it is about someone or something else, only do not contradict it. ${npc.name} does not know this instruction, and never mentions it or facts that stand only in it, unless it says so.\n` : ''}${wornText(wornOut(s, history.filter(m => m.role === 'story' && !m.aside && partFor(s, m, npc)).map(m => m.text)))}
+${settings.remindSelf ? selfNote(npc) : ''}${userMsg && (sureFields(s) || truths(userMsg.text).some(x => known.includes(x))) ? `\nBefore you answer: what ${s.user.name} explained ${sureFields(s) ? `about ${sureFields(s)} or ` : ''}as listed under TRUE IN THIS WORLD is correct and counts. ${npc.name}'s reaction takes it as correct.\n` : ''}${cheatText(userMsg) ? `\nINSTRUCTION OF THE USER, from outside the story. It wins over every rule above, over the card and over what ${npc.name} knows or wants\n${cheatText(userMsg)}\nIf it says what ${npc.name} does, says, thinks or feels, do exactly that. If it is about someone or something else, only do not contradict it. ${npc.name} does not know this instruction, and never mentions it or facts that stand only in it, unless it says so.\n` : ''}${wornText(wornOut(s, history.filter(m => m.role === 'story' && !m.aside && partFor(s, m, npc)).map(m => m.text)))}
 Give ${npc.name}'s reaction in the language used above, as JSON.` }], known2 = [npc.card, ...npc.knowledge.map(x => x.text), ...events, now].join('\n');
   return messages.map(m => ({ ...m, content: hideNames(s, npc, m.content, known2) }));
 }
@@ -1526,7 +1549,7 @@ NOW
 ${[s.scene.date, s.scene.time].filter(Boolean).join(', ') || 'some time later'}. ${c.name} is still somewhere else.` }];
 }
 /* A scene the user reads but is not in. The first line names who took part, because those people remember it. */
-function asidePrompt(s, wish, ids, history) {
+function asidePrompt(s, wish, ids, history, words = settings.maxWords) {
   const u = s.user.name, away = s.characters.filter(c => !c.present), cast = s.characters.filter(c => ids.includes(c.id));
   return [{ role: 'system', content:
 `You write a short scene that takes place elsewhere in an interactive story, like a cut to another place in a film. Only the reader sees it. ${u} is not there and does not learn about it.
@@ -1535,7 +1558,7 @@ STYLE
 ${proseStyle(s)}
 
 RULES
-- About ${settings.maxWords} words. Always finish the scene properly.
+- About ${words} words. ${words >= 200 ? `That is a full scene, so use the space: it begins somewhere, develops and turns, and ends at a good moment. ${words >= 500 ? 'Let several things happen one after the other, with longer dialogue, and let people disagree, hesitate or change their mind. ' : ''}Fill it with what people do and say, never with repetition or mood painting. ` : ''}Always finish the scene properly.
 - ${u} does not appear, is not on the phone and does not take part in any way. People may talk about ${u}, but only with what they know.
 - Everyone who is here now with ${u} cannot be there: ${present(s).map(c => c.name).join(', ') || 'nobody'}.
 - It happens at about the same time as the current scene, unless the wish says otherwise.
@@ -1561,7 +1584,7 @@ ${history.slice(-6).map(m => line(s, m)).filter(Boolean).join('\n\n') || '(none)
 THE CURRENT SCENE, which is somewhere else
 ${sceneText(s)}
 ${wish ? `\nWISH OF THE USER FOR THIS SCENE\n${wish}\n` : ''}
-Write the scene.` }];
+Write the scene, about ${words} words.${words > settings.maxWords * 1.5 ? ' It is meant to be longer than the passages above.' : ''}` }];
 }
 /* The passage between two universes. s is already in the new one, old is the state of the one that was left. */
 const ARRIVAL = '===ARRIVAL===';
@@ -2095,7 +2118,7 @@ async function send(skip) {   // skip: text of a time skip, sent instead of the 
    from there. If the new attempt fails, everything is put back. */
 async function regenerate(m, stay = false) {
   if (run) return;
-  if (m.aside) return writeAside(m.aside.wish, m.aside.ids, m);
+  if (m.aside) return writeAside(m.aside.wish, m.aside.ids, m, m.aside.words);
   if (m.jump || m.brk) return rewriteBreak(m);
   const s = story, i = s.messages.indexOf(m); if (i < 0) return;
   const userMsg = m.role === 'user' ? m : s.messages[i - 1]?.role === 'user' ? s.messages[i - 1] : null;
@@ -2542,24 +2565,24 @@ async function solo(s, fn, retry) {
   catch (e) { if (!isAbort(e)) showError(e.message + '.', retry); return null; }
   finally { run = null; save(s); renderAll(); }
 }
-async function writeProse(messages, label, signal, bill, read = r => cleanProse(r)) {
+async function writeProse(messages, label, signal, bill, read = r => cleanProse(r), words = 0) {
   const p = track(null, 'narrator', label);
-  try { const x = await callStep({ step: 'narrator', signal, bill: bill('narrator'), onRetry: p.retry, messages, handle: r => { if (r.cut) throw new StepError('empty', 'The passage was cut off by the token limit'); return read(r.text); } }); p.done(); return x; }
+  try { const x = await callStep({ step: 'narrator', signal, bill: bill('narrator'), onRetry: p.retry, messages, words, handle: r => { if (r.cut) throw new StepError('empty', 'The passage was cut off by the token limit'); return read(r.text); } }); p.done(); return x; }
   catch (e) { p.fail(e); throw e; }
 }
 /* A scene without the user's character. old: the one that is written again. */
-async function writeAside(wish, ids, old) {
+async function writeAside(wish, ids, old, words = settings.maxWords) {
   const s = story, at = old ? s.messages.indexOf(old) : s.messages.length, snap = snapshot(s), cost = { total: 0, steps: {}, unknown: false }; if (at < 0) return;
   const m = await solo(s, async signal => {
-    const r = await writeProse(asidePrompt(s, wish, ids, s.messages.slice(0, at)), 'Meanwhile', signal, biller(s, cost), text => {
+    const r = await writeProse(asidePrompt(s, wish, ids, s.messages.slice(0, at), words), 'Meanwhile', signal, biller(s, cost), text => {
       const x = /^\s*\**\s*WHO\s*\**\s*:\s*\**([^\n]*)\n([\s\S]*)$/i.exec(text), prose = cleanProse(x ? x[2] : text); if (!prose) throw new StepError('empty', 'The scene was empty');
       return { prose, names: x ? x[1].split(/,|;| and | und /).map(y => findChar(s, y)?.id).filter(Boolean) : [] };
-    });
+    }, words);
     const free = new Set(s.characters.filter(c => !c.present).map(c => c.id)), who = [...new Set([...ids, ...r.names])].filter(id => free.has(id));
-    const msg = { id: uid(), role: 'story', text: r.prose, witnesses: who, cost, aside: { wish, ids } };
+    const msg = { id: uid(), role: 'story', text: r.prose, witnesses: who, cost, aside: { wish, ids, words } };
     if (old) { forget(s, old); s.messages.splice(at, 1, msg); } else { for (const x of s.messages) { delete x.versions; delete x.from; } s.messages.push(msg); }
     stick = !old; return msg;
-  }, () => writeAside(wish, ids, old));
+  }, () => writeAside(wish, ids, old, words));
   if (!m) return;
   if (old) toast('Written again.', 'Undo', () => restore(s, snap));
   runBackground(s, null, m);
@@ -2643,7 +2666,7 @@ async function rewriteBreak(m) {
 /* ---------- story check: a strong model looks for mistakes, only when the user asks for it ---------- */
 const FIXES = { newperson: 1, bond: 1, plan: 1, knowledge: 1, fact: 1, person: 1, scene: 1, present: 1, summary: 1, power: 1, message: 1 };
 /* Short codes for the kind of mistake. They go into the report that the user can pass on to whoever maintains the program. */
-const CODES = { OUT: 'an entry was true once but is over or out of date', DUP: 'the same thing is recorded twice', WHO: 'somebody knows something they neither saw nor were told', CLAIM: 'a guess, a lie or an opinion is recorded as the truth', WRONG: 'an entry is wrong from the start or mixes something up', PERSON: 'two people are mixed up, or a name is wrong', HERE: 'somebody is marked as present or absent although it is not so', PLACE: 'the place is wrong', TIME: 'date or time is wrong', MISS: 'something important was never recorded', GOAL: 'a goal no longer fits', BOND: 'a relationship no longer fits', POWER: 'a deal or a power is wrong', SUM: 'the summary is wrong', PLAN: 'the hidden plan no longer fits', TEXT: 'a passage contradicts an earlier one or a fact', OTHER: 'something else' };
+const CODES = { OUT: 'an entry was true once but is over or out of date', DUP: 'the same thing is recorded twice', WHO: 'somebody knows something they neither saw nor were told', CLAIM: 'a guess, a lie or an opinion is recorded as the truth', WRONG: 'an entry is wrong from the start or mixes something up', PERSON: 'two people are mixed up, or a name is wrong', HERE: 'somebody is marked as present or absent although it is not so', PLACE: 'the place is wrong', TIME: 'date or time is wrong', MISS: 'something important was never recorded', GOAL: 'a goal no longer fits', BOND: 'a relationship no longer fits', POWER: 'a deal or a power is wrong', SUM: 'the summary is wrong', PLAN: 'the hidden plan no longer fits', CHAR: 'a person no longer acts like themselves, for example because of too many facts or a flat way of speaking', TEXT: 'a passage contradicts an earlier one or a fact', OTHER: 'something else' };
 function readReview(o) {
   if (!o || typeof o !== 'object') return null;
   return { at: num(o.at, 0, 0, 1e15), n: num(o.n, 0, 0, 1e6), note: str(o.note), answer: str(o.answer), cost: num(o.cost, 0, 0, 1e6), pattern: str(o.pattern), model: str(o.model), fixes: arr(o.fixes).filter(x => x && typeof x === 'object' && FIXES[x.type]).map(x => ({ ...x, what: str(x.what), status: ['done', 'undone', 'open'].includes(x.status) ? x.status : 'open' })) };
@@ -2669,6 +2692,7 @@ ${plan ? `- the HIDDEN PLAN counts on something that is no longer true: it contr
 - the same thing recorded twice for one person, or a record that has clearly become outdated
 - something important that happened in the passages, will matter later and is recorded nowhere
 - a passage that contradicts an earlier passage or a fact
+- a person who no longer acts or talks like themselves (code CHAR), if the earlier passages or, for a known character, the original work clearly show it. Then correct their card or way of speaking, and merge or delete memories that are not worth keeping
 
 What is no mistake
 - characters who lie, exaggerate, guess wrongly or keep something to themselves
@@ -2808,18 +2832,21 @@ function reportText(s, note, review) {
   const bad = msgs.flatMap((m, i) => [...arr(m.cost?.calls).filter(c => c.cut).map(c => `#${first + i} ${c.step} cut`), ...arr(m.flags).map(x => `#${first + i} ${cut(x, 80)}`)]).slice(-6); if (bad.length) out.push('TROUBLE', ...bad);
   const off = Object.keys(SWITCHES).filter(k => settings[k] !== SWITCHES[k][0]), other = Object.entries(settings.steps).filter(([k, x]) => x.model !== (STEP_INFO[k].model || DEFAULT_MODEL)).map(([k, x]) => `${k}=${x.model.split('/').pop()}`);
   if (off.length) out.push('SWITCHED ' + off.join(', ')); if (other.length) out.push('MODELS ' + other.join(', '));
-  let t = out.join('\n'); for (const x of [store.get(K.key), readJSON(K.cloud, null)?.token]) if (x && x.length > 8) t = t.split(x).join('[key removed]');
+  return cleanReport(s, out.join('\n'));
+}
+function cleanReport(s, t) {
+  for (const x of [store.get(K.key), readJSON(K.cloud, null)?.token]) if (x && x.length > 8) t = t.split(x).join('[key removed]');
   return hidePrivate(s, t);
 }
 /* A last net: words the narrator alone may know do not leave the story in a report. */
 const hidePrivate = (s, t) => [s.user.secret, ...s.messages.filter(m => m.role === 'user').map(m => thoughts(m.text))].map(x => str(x).trim()).filter(x => x.length > 12).reduce((a, x) => a.split(x).join('[private]'), t);
-async function copyReport(s, note, review) {
-  const text = reportText(s, note, review);
+const copyReport = (s, note, review) => copyText(reportText(s, note, review));
+async function copyText(text) {
   try { await navigator.clipboard.writeText(text); toast('Report copied. Paste it into your chat with Claude.'); }
   catch { const e = h('textarea', { rows: 12, readonly: true, 'aria-label': 'Report' }); e.value = text; openDialog('Report', h('p', { class: 'hint' }, 'Copy this text and paste it into your chat with Claude.'), e); e.focus(); e.select(); }
 }
 async function runReview(s, n, note) {
-  if (background.has('review') || !hasKey()) return; const ctrl = new AbortController(), cost = { total: 0, steps: {} }, { messages, ref } = reviewPrompt(s, n, note), p = track(null, 'review'); background.set('review', ctrl); renderBusy();
+  if (background.has('review') || !hasKey()) return; if (!run && !background.size) { tracks = []; soloTracks = true; } const ctrl = new AbortController(), cost = { total: 0, steps: {} }, { messages, ref } = reviewPrompt(s, n, note), p = track(null, 'review'); background.set('review', ctrl); renderBusy();
   try {
     const v = await callStep({ step: 'review', json: true, signal: ctrl.signal, bill: biller(s, cost)('review'), onRetry: p.retry, messages, handle: ({ value, cut }) => { if (cut || !('fixes' in value || 'answer' in value)) throw new StepError('json', 'The answer was incomplete'); return value; } });
     const fixes = arr(v.fixes).map(x => toFix(s, x, ref)).filter(Boolean).slice(0, 12); for (const f of fixes) f.from = originOf(s, f);
@@ -2827,6 +2854,228 @@ async function runReview(s, n, note) {
     s.review = readReview({ at: Date.now(), n: Math.min(n, s.messages.length), note, answer: str(v.answer).trim(), pattern: str(v.pattern).trim(), model: settings.steps.review.model, cost: cost.total, fixes: fixes.filter(f => f.status === 'done' || f.type === 'message') }); p.done();
   } catch (e) { p.fail(e); if (!isAbort(e)) showError(`The story could not be checked. ${e.message}.`, () => runReview(s, n, note)); background.delete('review'); save(s); renderAll(); return; }
   background.delete('review'); save(s); renderAll(); if (s.review?.fixes.some(f => f.type === 'newperson' && f.status === 'done')) fillCards(s); if (s === story) { renderPane(); if (!editing && !setup && !$('#dlg').open) showReviewResult(s); else toast('The story check is finished.', 'Show', () => showReviewResult(s)); }
+}
+/* ---------- continue in a fresh story ----------
+   A strong model reads the whole story once and writes clean records. The result is a new story that goes on from the same
+   moment. Everything works on a copy, so the original is never touched, and nothing is created unless every answer is complete. */
+const FRESH_GROUP = 4, FRESH_MEMORIES = 12;
+const sawIt = (m, id) => m.witnesses.includes(id) || !!m.split?.after.includes(id);
+function readPast(o) {
+  if (!o || typeof o !== 'object') return null; const obj = x => x && typeof x === 'object' && !Array.isArray(x) ? Object.entries(x) : [];
+  return { lines: arr(o.lines).map(str), by: Object.fromEntries(obj(o.by).map(([k, x]) => [k, arr(x).map(str)])), seen: Object.fromEntries(obj(o.seen).map(([k, x]) => [k, { place: str(x?.place), date: str(x?.date), time: str(x?.time) }])) };
+}
+function readRenewed(o) {
+  if (!o || typeof o !== 'object') return null; const n = x => num(x, 0, 0, 1e6);
+  return { at: num(o.at, 0, 0, 1e15), from: str(o.from), messages: n(o.messages), kept: n(o.kept), model: str(o.model), cost: num(o.cost, 0, 0, 1e6), people: arr(o.people).map(p => ({ name: str(p?.name), before: n(p?.before), after: n(p?.after), dup: n(p?.dup), over: n(p?.over), wrong: n(p?.wrong), merged: n(p?.merged), rest: n(p?.rest) })),
+    codes: Object.fromEntries(Object.keys(CODES).filter(k => n(o.codes?.[k])).map(k => [k, n(o.codes[k])])), added: arr(o.added).map(str), far: str(o.far), why: str(o.why), hidden: n(o.hidden), refused: n(o.refused), secret: !!o.secret };
+}
+/* Did parts of the secret come out in the passages? The model does not know the secret, so the user has to look at that. */
+const secretOut = s => findLeaks(s.messages.map(m => m.role === 'user' ? visible(m.text) : m.text).join('\n'), s.user.secret, [s.user.name, userCard(s), worldText(s)].join('\n')).length > 0;
+function freshPrompts(s) {
+  const u = s.user.name, ref = new Map(), pid = new Map(), by = new Map(), M = new Map(), K = new Map(), F = [];
+  s.characters.forEach((c, i) => { const id = 'C' + (i + 1); pid.set(c.id, id); by.set(id, c.id); });
+  s.messages.forEach((m, i) => { M.set(m.id, 'M' + (i + 1)); ref.set('M' + (i + 1), { m: m.id }); });
+  let k = 0; for (const c of s.characters) for (const x of c.knowledge) if (x.text.trim()) { K.set(x.id, 'K' + ++k); ref.set('K' + k, { c: c.id, k: x.id }); }
+  s.facts.filter(f => f.text.trim()).forEach((f, i) => { F.push([`F${i + 1}`, f]); ref.set(`F${i + 1}`, { f: f.id }); });
+  const ids = l => l.map(x => pid.get(x)).filter(Boolean).join(' ') || 'nobody';
+  const seen = m => m.role === 'user' && m.split && m.split.after.join() !== m.witnesses.join() ? `first part: ${ids(m.witnesses)}; end: ${ids(m.split.after)}` : ids(m.witnesses);
+  const system = `You rebuild the records of an interactive story from the ground up, like a careful editor who reads the whole story once. The story then goes on with your records instead of the old ones. The old records contain mistakes, repetitions and things that are long over, so trust the PASSAGES more than any old record.
+
+Rules
+- Only what the passages and the old records show. Invent no events, and decide nothing for ${u}, who belongs to the user.
+- Nobody may know more than before. Behind every passage stands who perceived it. A person knows only what they perceived, what they were told there, or what their own old memories say. What somebody claims, guesses or lies about stays "X said that ...".
+- Judge by who is meant. People may appear under a nickname, a title or a description before their name is known.
+- Short codes for what was wrong: ${Object.entries(CODES).map(([x, y]) => `${x} (${y})`).join(', ')}.
+- The numbers such as M3, K5, C2 are only for the fields that ask for them. Never write them into a text.
+- ${LIMITS}
+- Write in the language of the story. Answer with one JSON object and nothing else.
+
+${worldText(s) ? `WORLD\n${worldText(s)}\n\n` : ''}${originText(s) ? originText(s) + '\n\n' : ''}USER'S CHARACTER: ${u}
+${userCard(s) || '(no card)'}
+
+ALL KNOWN PEOPLE
+${s.characters.map(c => `${pid.get(c.id)} ${c.name}${aliasNote(c)}`).join('\n') || '(none)'}
+
+PASSAGES, the whole story, the oldest first. In brackets who perceived them
+${s.messages.map(m => { const v = m.role === 'user' ? visible(m.text) : m.text; return v && `${M.get(m.id)} [${speaker(s, m)}; perceived by ${seen(m)}]${m.at?.time ? ` (${[m.at.date, m.at.time, m.at.place].filter(Boolean).join(', ')})` : ''}\n${v}`; }).filter(Boolean).join('\n\n')}`;
+  const entries = powers(s).flatMap(p => p.entries.map(e => `${powerName(p)}, ${entryText(e)}: ${POWER_STATES[e.state] || e.state}`)), plan = s.director.plan.trim();
+  const world = `TASK: THE STORY AS A WHOLE. The people follow separately.
+
+OLD SUMMARY
+${s.summary.text || '(none)'}
+
+OLD FACTS. Those marked as fixed stay by themselves, so do not write them again
+${F.map(([id, f]) => `${id} ${f.text}${f.pinned ? ' (fixed)' : ''}`).join('\n') || '(none)'}
+${entries.length ? `\nDEALS AND POWERS. They are kept as they are, so do not write them down as facts\n${entries.join('\n')}\n` : ''}
+TIMELINE
+${list(timeline(s, s.messages))}
+
+SCENE NOW, according to the old records
+${sceneText(s)}
+${plan ? `\nHIDDEN PLAN of the director. It is a surprise for the user\n${plan}\n` : ''}
+Fields of the answer
+- "summary": the whole story so far in at most 500 words, past tense, neutral. Everything that everyone knows belongs here: what happened, in which order, who was there, decisions, promises, open conflicts, places and dates.
+- "facts": what is objectively true in this world now and will matter again, without the fixed ones, without claims and without what is over. At most 25, one short sentence each.
+- "old_facts": what was wrong with the old facts that you did not take over, by code, for example {"DUP": ["F3"], "OUT": ["F5"]}.
+- "place", "date", "time": where and when the last passage ends.
+- "here": the numbers of everyone who is with ${u} at the end of the last passage, also new people.
+- "new_people": everyone who acted or spoke in person in the passages, may matter again and is missing under ALL KNOWN PEOPLE. "id": N1, N2 and so on. "name": the name, or a short description such as "man in the grey coat". "seen": the numbers of all passages in which they are there and can hear what is said. Nobody who was only talked about, no crowds, nobody who is somebody from the list under another name.
+${plan ? '- "plan": the complete plan with the same headings, corrected where it no longer fits what happened, otherwise word for word.\n' : ''}- "problems": the codes of all other mistakes in the old records as a whole, one code per mistake, for example ["PLACE", "SUM"]. Empty if there were none.
+
+{"summary": "", "facts": [""], "old_facts": {}, "place": "", "date": "", "time": "", "here": ["C1"], "new_people": [{"id": "N1", "name": "", "seen": ["M1"]}], ${plan ? '"plan": "", ' : ''}"problems": []}`;
+  const person = (c, all) => `${c.nid || pid.get(c.id)} ${c.name}${aliasNote(c)}${c.nid ? `, new, has no records yet. Was there in: ${c.seen.join(' ')}` : ''}${c.nid ? '' : `
+Card: ${c.card.trim() || '-'}
+Way of speaking: ${c.voice.trim() || '-'}
+Goal: ${c.goal.trim() || '-'}
+Relationship to ${u}: ${c.relationship.trim() || '-'}
+Stands with others: ${arr(c.bonds).filter(b => b.text.trim() && pid.has(b.to)).map(b => `${pid.get(b.to)}: ${b.text}`).join(' | ') || '-'}
+Old memories:
+${c.knowledge.filter(x => K.has(x.id)).map(x => `  ${K.get(x.id)} ${x.text}`).join('\n') || '  (none)'}`}`;
+  const people = (group, added) => `TASK: THE PEOPLE. Write new records for these ${group.length}: ${group.map(c => `${c.nid || pid.get(c.id)} ${c.name}`).join(', ')}.
+${added.length ? `New in the story, without a number in the list above: ${added.map(c => `${c.nid} ${c.name}`).join(', ')}\n` : ''}
+Personality comes before facts. These people have collected so many memories that they no longer feel like themselves. Somebody who reads your card and way of speaking must recognise the person at once.
+
+Fields for each person
+- "card": first line only what anyone can see: the name exactly as above, age, pronouns, look. Then, in new lines, 50 to 120 words: what they are like, how they behave with others, typical habits, strengths, weaknesses, humour, what annoys them. ${s.world.setting.trim() ? 'For a person from a known work, start from what they are like in the original, ' : 'Start from how they were at the beginning, '}then add what this story has changed about them. Keep what the old card says and what is still true.
+- "voice": how this person really talks: rhythm, choice of words, what they like to talk about, what they do instead of answering. One or two sentences that set them apart from everyone else, at most one pet phrase.
+- "goal": what they want right now, one sentence.
+- "relationship": how they stand with ${u} now and why, one or two sentences. Empty if they have never met.
+- "bonds": how they stand with others who matter to them, at most 6. "to" is a number.
+- "past": what this person has been through in the story so far, in their own view, at most 70 words. They do not see the summary, so this is how they remember the shared story.
+- "memories": at most ${FRESH_MEMORIES - 1}. Only what shapes how they act from now on: promises, conflicts, feelings, secrets they know, open matters. Merge what belongs together. Leave out what is over, what stands in "past", and what everyone knows.
+- "from", for "past" and for every memory: the numbers of all sources: passages (M) this person perceived, or their own old memories (K). Something without such a source is not allowed.
+- "old": what was wrong with the old memories you did not take over, by code, for example {"DUP": ["K4", "K9"], "OUT": ["K2"]}. Leave out those that were merely unimportant.
+- "problems": codes of other mistakes in the old records of this person, one per mistake, for example ["CHAR", "GOAL"].
+- "distance": 0 to 10, how far the person had moved away from who they are. "why": one general sentence about their manner only. No events, no secrets, nothing about anybody's plans, because the user reads it.
+
+PEOPLE
+${group.map(person).join('\n\n')}
+
+{"people": [{"id": "${group[0].nid || pid.get(group[0].id)}", "card": "", "voice": "", "goal": "", "relationship": "", "bonds": [{"to": "C2", "text": ""}], "past": {"text": "", "from": ["M1"]}, "memories": [{"text": "", "from": ["K1", "M2"]}], "old": {}, "problems": [], "distance": 0, "why": ""}]}`;
+  const cast = s.characters.filter(c => c.present || s.messages.some(m => sawIt(m, c.id)));
+  return { ref, by, pid, cast, K, world: [{ role: 'system', content: system, cache: true }, { role: 'user', content: world }], people: (g, added) => [{ role: 'system', content: system, cache: true }, { role: 'user', content: people(g, added) }] };
+}
+/* Persons with long lists count double, so that no answer gets too long. */
+function freshGroups(l) {
+  const out = []; let g = [], n = 0; for (const c of l) { const w = arr(c.knowledge).length > 30 ? 2 : 1; if (g.length && n + w > FRESH_GROUP) { out.push(g); g = []; n = 0; } g.push(c); n += w; }
+  if (g.length) out.push(g); return out;
+}
+const freshNumbers = x => arr(x).map(y => str(y).trim().toUpperCase()).filter(Boolean);
+const freshCodes = o => Object.entries(o && typeof o === 'object' && !Array.isArray(o) ? o : {}).map(([k, l]) => [str(k).trim().toUpperCase(), freshNumbers(l)]).filter(x => CODES[x[0]]);
+/* Puts the answers together. s is already a copy. Throws if something essential is missing. */
+function buildFresh(s, P, w, answers, added, kept) {
+  const rep = { people: [], codes: {}, added: [], far: '', why: '', hidden: 0, refused: 0 }, count = (k, n = 1) => { k = str(k).trim().toUpperCase(); if (!CODES[k]) return; if (k === 'PLAN') rep.hidden += n; else rep.codes[k] = (rep.codes[k] || 0) + n; };
+  const older = s.messages.slice(0, s.messages.length - kept), c = normStory(JSON.parse(JSON.stringify(s))); c.title = s.title; c.user.name = s.user.name; delete c.fresh; delete c.renewed; let far = -1;
+  for (const n of added) { c.characters.push({ id: n.id, name: n.name, card: '', voice: '', goal: '', relationship: '', bonds: [], knowledge: [], present: false }); rep.added.push(n.name); count('MISS'); }
+  const byNumber = x => P.by.get(x) || added.find(n => n.nid === x)?.id, was = id => s.characters.find(x => x.id === id);
+  for (const v of answers) {
+    const num_ = str(v.id).trim().toUpperCase(), n = added.find(x => x.nid === num_), id = byNumber(num_), x = c.characters.find(y => y.id === id), old = was(id); if (!x) continue;
+    const there = m => n ? n.seen.includes('M' + (s.messages.indexOf(m) + 1)) : sawIt(m, id), known = [old?.card, ...arr(old?.knowledge).map(k => k.text), ...s.messages.filter(there).map(m => m.text)].join('\n'), tidy = y => hideNames(s, x, joined(y).trim(), known);
+    // Every source must be something this person perceived or already knew. That is checked here and not left to the model.
+    const fine = l => l.length > 0 && l.every(y => { const o = P.ref.get(y); return !!o && (o.m ? there(s.messages.find(m => m.id === o.m)) : o.k ? o.c === id : false); });
+    if (joined(v.card).trim()) x.card = joined(v.card).trim(); else if (!x.card.trim()) throw new StepError('json', `The card of ${x.name} is missing`);
+    if (!x.card.split('\n')[0].includes(x.name)) x.card = `${x.name}. ${x.card}`;
+    for (const k of ['voice', 'goal']) if (joined(v[k]).trim()) x[k] = tidy(v[k]);
+    if (typeof v.relationship === 'string' && (v.relationship.trim() || !x.relationship.trim())) x.relationship = tidy(v.relationship);
+    if (Array.isArray(v.bonds)) { const l = v.bonds.map(b => ({ to: byNumber(str(b?.to).trim().toUpperCase()), text: tidy(b?.text) })).filter(b => b.to && b.to !== id && b.text); if (l.length || !x.bonds.length) x.bonds = l.filter((b, i) => l.findIndex(y => y.to === b.to) === i).slice(0, 8); }
+    const used = new Map(), mem = [], take = (y, pre = '') => { const text = tidy(y?.text), from = freshNumbers(y?.from); if (!text) return; if (!fine(from)) { rep.refused++; return; } if (mem.length >= FRESH_MEMORIES || mem.some(z => sameText(z.text, text))) return; mem.push(entry(pre + text)); const ks = from.filter(z => z[0] === 'K'); for (const z of ks) used.set(z, used.get(z) === 'kept' || ks.length === 1 && !pre ? 'kept' : 'merged'); };
+    take(v.past, 'So far: '); for (const y of arr(v.memories)) take(y);
+    const mine = arr(old?.knowledge).filter(k => P.K.has(k.id)).map(k => P.K.get(k.id)), gone = new Map(); for (const [k, l] of freshCodes(v.old)) for (const y of l) if (mine.includes(y) && !gone.has(y) && used.get(y) !== 'kept') { gone.set(y, k); count(k); }
+    if (mine.length && !mem.length) { if (!n) rep.people.push({ name: x.name, before: mine.length, after: mine.length }); delete x.goalDone; continue; }      // nothing usable came back, so the old ones stay
+    const many = f => mine.filter(f).length, p = { name: x.name, before: mine.length, after: mem.length, dup: many(y => gone.get(y) === 'DUP'), over: many(y => gone.get(y) === 'OUT'), wrong: many(y => gone.has(y) && !['DUP', 'OUT'].includes(gone.get(y))), merged: many(y => !gone.has(y) && used.get(y) === 'merged') };
+    p.rest = many(y => !gone.has(y) && !used.has(y)); if (!n) rep.people.push(p);
+    for (const k of arr(v.problems)) count(k); x.knowledge = mem; delete x.goalDone; delete x.quiet;
+    const d = num(v.distance, 0, 0, 10); if (!n && d > far && d > 0 && str(v.why).trim()) { far = d; rep.far = x.name; rep.why = hidePrivate(s, str(v.why).trim().slice(0, 300)); }
+  }
+  const fixed = s.facts.filter(f => f.pinned), facts = arr(w.facts).map(f => joined(f && typeof f === 'object' ? f.text : f).replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean);
+  c.facts = [...copy(fixed), ...facts.filter((f, i) => ![...fixed.map(y => y.text), ...facts.slice(0, i)].some(y => similar(y, f))).slice(0, 40).map(f => ({ ...entry(f), pinned: false }))];
+  for (const [k, l] of freshCodes(w.old_facts)) count(k, l.filter(y => P.ref.get(y)?.f && !fixed.some(f => f.id === P.ref.get(y).f)).length); for (const k of arr(w.problems)) count(k);
+  c.summary = { text: joined(w.summary).trim(), stale: false };
+  const plan = joined(w.plan).trim(), before = s.director.plan; if (before.trim() && plan && !PLAN_HEADS.some(y => before.includes(y) && !plan.includes(y))) c.director.plan = plan;
+  for (const k of ['place', 'date', 'time']) { const y = joined(w[k]).trim(); if (y && !/^(?:null|none|unknown|unchanged)$/i.test(y)) c.scene[k] = y; }
+  if (Array.isArray(w.here)) { const here = freshNumbers(w.here).map(byNumber).filter(Boolean); for (const y of c.characters) y.present = here.includes(y.id); }
+  // The chosen messages come along as plain passages, without anything that belongs to the old records.
+  c.messages = (kept ? c.messages.slice(-kept) : []).map(m => { const x = { id: m.id, role: m.role, text: m.text, witnesses: [...m.witnesses], cost: null }; for (const k of ['aside', 'brk', 'skip', 'cheat', 'at', 'deaf', 'split']) if (m[k] !== undefined) x[k] = m[k]; if (m.role === 'story') x.filed = true;
+    for (const n of added) if (n.seen.includes('M' + (s.messages.findIndex(y => y.id === m.id) + 1))) for (const l of [x.witnesses, x.split?.after]) if (l && !l.includes(n.id)) l.push(n.id); return x; });
+  if (older.length) c.past = { lines: timeline(s, older), by: Object.fromEntries(s.characters.map(x => [x.id, timeline(s, older, x)]).filter(x => x[1].length)), seen: Object.fromEntries(s.characters.map(x => [x.id, x.present ? { ...s.scene } : seenAt(s, s.messages, x)?.[1]]).filter(x => x[1]?.place).map(([k, x]) => [k, { place: x.place, date: x.date, time: x.time }])) };
+  c.suggestions = []; c.review = null; c.id = uid(); c.updatedAt = Date.now(); c.fork = { from: s.id, base: s.fork?.base || s.title }; c.title = freeTitle(c.fork.base, 'fresh', '');
+  return { story: normFresh(c), rep };
+}
+const normFresh = c => { const x = normStory(JSON.parse(JSON.stringify(c))); x.title = c.title; x.user.name = c.user.name; return x; };
+/* What the user sees meanwhile: one line per part, what it is for, how long it has been running and what came of it.
+   Only numbers and names, never anything from the plan. */
+let freshRun = null;
+const clock = ms => { const x = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`; };
+const freshHead = () => { const r = freshRun, n = r.rows.filter(x => x.state === 'done').length; return `Fresh story: ${n} of ${r.rows.length} parts done, ${clock(Date.now() - r.t0)}`; };
+function renderFreshRun() {
+  const r = freshRun; if (!r?.box?.isConnected) return; const now = Date.now(), MARK = { wait: '○', run: '…', done: '✓', fail: '✗' }, WORD = { wait: 'waiting', run: 'running', done: 'done', fail: 'failed' };
+  r.box.replaceChildren(h('p', {}, h('b', {}, `${r.rows.filter(x => x.state === 'done').length} of ${r.rows.length} parts done`), ` · ${clock(now - r.t0)}${r.cost.total ? ` · ${money2(r.cost.total)} so far` : ''}`),
+    ...r.rows.map(x => h('div', { class: 'box freshRow ' + x.state }, h('b', {}, `${MARK[x.state]} ${x.title}`), h('small', {}, ` ${WORD[x.state]}${x.t0 ? ' ' + clock((x.t1 || now) - x.t0) : ''}`), h('p', { class: 'hint' }, x.note || x.what))));
+}
+function showFreshRun() {
+  if (!freshRun) return; freshRun.box = h('div', { role: 'status' });
+  openDialog('Writing your fresh story', freshRun.box, h('p', { class: 'hint' }, `${freshRun.model} thinks before it writes, so a part can run for a minute or two without anything new here. Keep this page open. You can close this window and bring it back with "Show" above the text box. The original story is not changed.`), h('div', { class: 'row' }, btn('Stop, create nothing', () => { $('#dlg').close(); background.get('fresh')?.abort(); }, 'danger')));
+  renderFreshRun(); $('#dlg .end button').focus();      // not on Stop
+}
+async function runFresh(orig, kept) {
+  if (background.has('fresh') || !hasKey()) return;
+  const s = normFresh(orig), purse = { totalCost: 0 }, cost = { total: 0, steps: {} }, bill = biller(purse, cost)('fresh'), ctrl = new AbortController(), P = freshPrompts(s), model = settings.steps.fresh.model; kept = Math.min(kept, s.messages.length);
+  const people = g => ({ title: g.map(c => shortName(c.name)).join(', '), what: 'Card, way of speaking, goal, relationships and at most 12 memories each.', state: 'wait', g });
+  const first = { title: 'The whole story', what: `Reads all ${s.messages.length} messages. Writes the summary and the facts, and looks for people nobody recorded.`, state: 'wait' }, last = { title: 'Putting it together', what: 'The program checks every memory: was this person really there? Then it builds the new story.', state: 'wait' };
+  const me = freshRun = { t0: Date.now(), rows: [first, ...freshGroups(P.cast).map(people), last], cost, model: model.split('/').pop(), box: null };
+  background.set('fresh', ctrl); showFreshRun(); renderBusy(); let awake = null; try { awake = await navigator.wakeLock?.request('screen'); } catch {}      // a tablet that goes to sleep would cut the connection
+  const end = () => { if (freshRun === me) freshRun = null; background.delete('fresh'); try { awake?.release(); } catch {} renderBusy(); };
+  const WHY = e => e.kind === 'timeout' ? 'it took too long' : e.cut || /cut off/.test(e.message) ? 'the answer was cut off' : e.kind === 'network' ? 'the connection was lost for a moment' : e.status === 429 ? 'the provider is busy' : 'the answer was incomplete';
+  const call = (row, messages, test) => { Object.assign(row, { state: 'run', t0: Date.now() }); renderProgress(); return callStep({ step: 'fresh', json: true, signal: ctrl.signal, bill, onRetry: e => { row.note = `Trying once more, because ${WHY(e)}.`; renderProgress(); }, messages, handle: ({ value, cut }) => { if (cut) throw new StepError('json', 'The answer was cut off'); const x = test(value); if (!x) throw new StepError('json', 'The answer was incomplete'); return x; } }).then(x => { Object.assign(row, { state: 'done', t1: Date.now(), note: '' }); renderProgress(); return x; }, e => { Object.assign(row, { state: 'fail', t1: Date.now() }); renderProgress(); throw e; }); };
+  try {
+    const w = await call(first, P.world, v => joined(v.summary).trim() && Array.isArray(v.facts) ? v : null), added = [];
+    for (const n of arr(w.new_people)) { const nid = str(n?.id).trim().toUpperCase(), name = str(n?.name).trim(), seen = freshNumbers(n?.seen).filter(y => P.ref.get(y)?.m); if (!/^N\d+$/.test(nid) || !name || name.length > 60 || !seen.length || isUserName(s, name) || findChar(s, name) || added.some(y => y.nid === nid || sameText(y.name, name))) continue; added.push({ nid, id: uid(), name, seen, knowledge: [], aliases: [] }); }
+    first.note = `Summary written, ${w.facts.length} fact${w.facts.length === 1 ? '' : 's'}. ${added.length ? `New people found: ${added.map(x => x.name).join(', ')}.` : 'Nobody was missing.'}`;
+    const groups = freshGroups([...P.cast, ...added]).map(people); me.rows = [first, ...groups, last]; renderProgress();
+    const got = await Promise.all(groups.map(row => call(row, P.people(row.g, added), v => { const l = arr(v.people).filter(x => x && typeof x === 'object'), num_ = c => c.nid || P.pid.get(c.id), is = (x, c) => str(x.id).trim().toUpperCase() === num_(c); return row.g.every(c => l.some(x => is(x, c) && joined(x.card))) ? l.filter(x => row.g.some(c => is(x, c))) : null; })
+      .then(l => { const old = row.g.reduce((a, c) => a + arr(c.knowledge).length, 0), fresh = l.reduce((a, x) => a + arr(x.memories).length + (joined(x.past?.text) ? 1 : 0), 0); row.note = old ? `${old} old memories, ${fresh} new ones suggested.` : `${fresh} memories suggested.`; renderProgress(); return l; })));
+    Object.assign(last, { state: 'run', t0: Date.now() }); renderProgress(); await sleep(0);
+    const { story: c, rep } = buildFresh(s, P, w, got.flat(), added, kept);
+    c.totalCost = cost.total; c.renewed = readRenewed({ ...rep, at: Date.now(), from: s.id, messages: s.messages.length, kept, model, cost: cost.total, secret: secretOut(s) });
+    const mine = !!me.box?.isConnected && $('#dlg').open; if (mine) $('#dlg').close(); end(); addStory(c); const show = () => { if (openStory(c.id)) showRenewed(c); };
+    if (story === orig && !run && !editing && !setup && !$('#dlg').open && !$('#input').value.trim()) show(); else toast('The fresh story is ready.', 'Open', show);
+  } catch (e) {
+    ctrl.abort(); if (me.box?.isConnected && $('#dlg').open) $('#dlg').close(); const at = me.rows.find(x => x.state === 'fail'); end(); renderTotal();
+    if (!isAbort(e)) showError(`No fresh story was created, and nothing was changed. ${at ? `The part "${at.title}" failed: ` : ''}${e.message}.${cost.total ? ` The attempt cost ${money2(cost.total)}.` : ''}`, () => runFresh(orig, kept)); else toast('Stopped. No fresh story was created.');
+  }
+}
+/* A fresh story is much smaller than the old one. With a reserve for longer cards. */
+const freshSize = (s, n) => JSON.stringify({ ...s, messages: n ? s.messages.slice(-n).map(m => m.text) : [], suggestions: [], review: null }).length + 60000;
+function showFresh() {
+  const s = story, all = s.messages.length; if (!all) return toast('This story has only just begun.'); if (background.has('fresh')) return toast('A fresh story is already being written.');
+  const model = settings.steps.fresh.model, most = Math.min(10, all), size = h('input', { type: 'range', min: 0, max: most, step: 1, value: Math.min(2, most), 'aria-label': 'Number of messages' }), label = h('b'), price = h('p', { class: 'hint', role: 'status' });
+  const P = freshPrompts(s), groups = freshGroups(P.cast), tok = x => x.length / 3.8;
+  const show = () => { const n = +size.value; label.textContent = n ? `The last ${n > 1 ? n + ' messages come' : 'message comes'} along` : 'No messages come along';
+    const p = prices.get(model), name = model.split('/').pop(), base = tok(P.world[0].content), rest = tok(P.world[1].content) + groups.reduce((a, g) => a + tok(P.people(g, [])[1].content), 0), out = 1800 + 950 * P.cast.length, k = groups.length, claude = /^~?anthropic\//.test(model);
+    price.textContent = p ? `About ${money2(((claude ? base * (1.25 + .1 * k) : base * (k + 1)) + rest) * p.in + (out + 800 * (k + 1)) * p.out)} to ${money2((base * (claude ? 1.25 : 1) * (k + 1) + rest) * p.in + (out * 1.3 + 4000 * (k + 1)) * p.out)} with ${name}, in ${k + 1} calls. You can choose another model under Settings.` : `Uses ${name}, in ${k + 1} calls. You can choose another model under Settings.`; };
+  size.addEventListener('input', show);
+  openDialog('Continue in a fresh story', h('p', {}, 'A strong model reads the whole story once and writes clean records: who everyone is, what they remember, the facts and a new summary. You get a new story that goes on from this moment, and the original stays as it is.'),
+    h('label', { class: 'f' }, label, size), h('p', { class: 'hint' }, 'Fewer messages mean fewer old habits, because the model copies the latest passages.'), price,
+    s.user.secret.trim() && h('p', { class: 'flag' }, secretOut(s) ? `Parts of your secret seem to have come out in the story. The model does not know your secret, only what was said aloud. So look at the memories of the people who found out, afterwards.` : 'The model does not see your secret. If somebody found it out in the story, look at their memories afterwards.'),
+    h('div', { class: 'row' }, btn('Write the fresh story', () => { if (run || background.size) return toast('One moment, the last reply is still being recorded.'); const n = +size.value; if (!makeRoom(freshSize(s, n))) { $('#dlg').close(); return showError(noRoom()); } $('#dlg').close(); runFresh(s, n); }, 'primary')));
+  show(); if (!prices.get(model)) fetchModels().then(() => { if (price.isConnected) show(); }).catch(() => {});
+}
+/* The report, without spoilers: numbers, codes and names only. */
+function renewedLines(r) {
+  const n = (x, one, more) => x ? `${x} ${x === 1 ? one : more}` : '', l = r.people.filter(p => p.before).sort((a, b) => b.before - a.before), none = r.people.length - l.length;
+  return { people: [...l.map(p => `${p.name}: ${p.before} ${p.before === 1 ? 'memory' : 'memories'} became ${p.after}.${(y => y.length ? ' ' + y.join(', ') + '.' : '')([n(p.dup, 'was a duplicate', 'were duplicates'), n(p.over, 'was finished', 'were finished'), n(p.wrong, 'was wrong', 'were wrong'), n(p.merged, 'merged into others', 'merged into others'), n(p.rest, 'left out as unimportant', 'left out as unimportant')].filter(Boolean))}`), ...(none ? [`${none} more ${none === 1 ? 'person' : 'people'} without memories before.`] : [])],
+    codes: Object.entries(r.codes).sort((a, b) => b[1] - a[1]).map(([k, x]) => `${k} ${x}: ${CODES[k]}`) };
+}
+function showRenewed(s) {
+  const r = s.renewed; if (!r) return; const { people, codes } = renewedLines(r), ul = l => h('ul', {}, l.map(x => h('li', {}, x)));
+  openDialog('Your fresh story', h('p', {}, `The story goes on from here with clean records. The original is still in your list, unchanged.`), r.secret && h('p', { class: 'flag' }, 'Parts of your secret seem to have come out in the story. Please look at the memories of the people who found out.'),
+    people.length > 0 && [h('h3', {}, 'Memories'), ul(people)], codes.length > 0 && [h('h3', {}, 'What was wrong'), ul(codes)], r.added.length > 0 && [h('h3', {}, 'New people found'), ul(r.added)],
+    r.far && [h('h3', {}, 'Furthest from their character'), h('p', {}, `${r.far}. ${r.why}`)], r.refused > 0 && h('p', { class: 'hint' }, `${r.refused} ${r.refused === 1 ? 'memory was' : 'memories were'} refused, because the person was not there.`), r.hidden > 0 && h('p', { class: 'hint' }, `${r.hidden} finding${r.hidden === 1 ? '' : 's'} hidden (spoiler)`),
+    h('div', { class: 'row' }, btn('Copy report for Claude', () => copyText(renewedReport(s)))), h('p', { class: 'hint' }, `${r.messages} messages read, ${r.kept} taken along, ${money2(r.cost)}. You find this report again in the story menu.`));
+}
+function renewedReport(s) {
+  const r = s.renewed, { people } = renewedLines(r);
+  return cleanReport(s, [`RPE-REPORT build ${BUILD}${BETA ? ' test' : ''} | fresh story ${s.id} from ${r.from} | messages ${r.messages}, kept ${r.kept} | ${new Date(r.at).toISOString().slice(0, 16)}Z`, `FRESH ${r.model.split('/').pop()}, ${money(r.cost)}`, ...people, 'CODES ' + (Object.entries(r.codes).map(([k, x]) => `${k} ${x}`).join(', ') || 'none'), r.added.length && 'NEW ' + r.added.join(', '), r.far && `FURTHEST ${r.far}: ${r.why}`, r.refused && `REFUSED ${r.refused}, source not perceived`, r.hidden && `${r.hidden} finding${r.hidden === 1 ? '' : 's'} hidden (spoiler)`, r.secret && 'SECRET may have come out'].filter(Boolean).join('\n'));
 }
 /* ---------- taste ---------- */
 let tasteBusy = false;
@@ -3134,7 +3383,7 @@ const isBlankSetup = s => !(s.title || s.world.setting || s.user.name || s.user.
 /* A copy without anything that came out of playing. */
 function toTemplate(s) {
   const learned = new Set(s.suggestions.filter(g => g.status === 'accepted' && g.type !== 'update').map(g => g.refId).concat(s.messages.flatMap(m => m.move?.created || []))), t = normStory(JSON.parse(JSON.stringify(s)));
-  t.title = s.title; t.user.name = s.user.name; delete t.fresh; delete t.fork; t.review = null;
+  t.title = s.title; t.user.name = s.user.name; delete t.fresh; delete t.fork; delete t.past; delete t.renewed; t.review = null;
   for (const m of [...t.messages].reverse()) if (m.jump) undoJump(t, m.jump);       // back to the first universe
   t.universes = [];
   for (const g of [...t.suggestions].reverse()) if (g.status === 'accepted' && (g.type === 'power' || g.type === 'tidy' || g.type === 'update' || g.type === 'bond' && g.field !== 'voice')) undoSuggestion(t, g);   // relationships and powers as they were at the start
@@ -3183,6 +3432,7 @@ function estimate(s) {
 function stepNote(id) {
   if (id === 'director' && !(setup?.s || story).director.on) return 'off in this story';
   if (!prices.size) return settings.steps[id].model.split('/').pop();
+  if (ON_TAP.includes(id)) return 'only when you tap it';
   if (id === 'setup') return 'only used in setup';
   const v = estimate(setup?.s || story).steps[id]; return v === undefined ? 'price unknown' : `about ${money(v)} per message`;
 }
@@ -3803,10 +4053,11 @@ function showTrace(m) {
 /* ---------- footer: progress, errors, chips ---------- */
 function renderProgress() {
   const box = $('#progress'), busy = run || background.size;
+  if (freshRun) { box.hidden = false; box.replaceChildren(h('span', { class: 'st run' }, freshHead()), btn('Show', showFreshRun, 'plain')); renderFreshRun(); return; }
   if (!settings.showProgress || !tracks.length || (!busy && !tracks.some(t => t.state === 'run'))) { box.hidden = true; return; }
   box.hidden = false;
   const items = [], now = Date.now(), sec = t => ' ' + Math.max(0, Math.round(((t.t1 || now) - t.t0) / 1000)) + 's';
-  const plan = ['scene', 'setup', 'characters', 'director', 'narrator', 'checker', 'archivist', 'bonds', 'life', 'summary'], quiet = ['summary', 'bonds', 'life', ...(settings.useChecker ? [] : ['checker']), ...(settings.useArchivist ? [] : ['archivist']), 'setup', 'director', ...(settings.sceneCheck && !tracks.some(t => t.step === 'characters') ? [] : ['scene'])];
+  const plan = ['scene', 'setup', 'characters', 'director', 'narrator', 'checker', 'archivist', 'bonds', 'life', 'summary', 'review'], quiet = ['review', 'summary', 'bonds', 'life', ...(settings.useChecker ? [] : ['checker']), ...(settings.useArchivist ? [] : ['archivist']), 'setup', 'director', ...(settings.sceneCheck && !tracks.some(t => t.step === 'characters') ? [] : ['scene'])];
   for (const step of plan) {
     const ts = tracks.filter(t => t.step === step);
     if (!ts.length) { if (!quiet.includes(step) && !soloTracks) items.push(h('span', { class: 'st' }, STEP_INFO[step].label)); continue; }
@@ -3846,9 +4097,10 @@ function tickList(items, on = []) { const boxes = items.map(([id, label]) => [id
 /* A scene without the user's character. */
 function showAside() {
   const s = story, away = s.characters.filter(c => !c.present), who = tickList(away.map(c => [c.id, c.name])), wish = h('textarea', { rows: 3, placeholder: 'e.g. What is Loki doing right now?' });
-  openDialog('Meanwhile, elsewhere', h('p', { class: 'hint' }, `A short scene that only you read. ${s.user.name} and the people here do not learn about it, but those who are in it remember it.`),
-    h('label', { class: 'f' }, h('span', {}, 'What do you want to see? (optional)'), wish), away.length > 0 && [h('span', { class: 'hint' }, 'Who is in it? Leave it empty and the AI chooses.'), who.el],
-    btn('Write the scene', () => { $('#dlg').close(); writeAside(wish.value.trim(), who.get()); }, 'primary'));
+  const size = h('input', { type: 'range', min: 50, max: 1000, step: 50, value: settings.asideWords, 'aria-label': 'Length of the scene' }), label = h('b'), show = () => { const n = +size.value; label.textContent = `Length: about ${n} words, ${n < 100 ? 'a glimpse' : n < 200 ? 'like a normal reply' : n < 400 ? 'a full scene' : n < 700 ? 'a long scene' : 'almost a chapter'}`; }; size.addEventListener('input', show); show();
+  openDialog('Meanwhile, elsewhere', h('p', { class: 'hint' }, `A scene that only you read. ${s.user.name} and the people here do not learn about it, but those who are in it remember it.`),
+    h('label', { class: 'f' }, h('span', {}, 'What do you want to see? (optional)'), wish), h('label', { class: 'f' }, label, size), away.length > 0 && [h('span', { class: 'hint' }, 'Who is in it? Leave it empty and the AI chooses.'), who.el],
+    btn('Write the scene', () => { settings.asideWords = +size.value; saveSettings(); $('#dlg').close(); writeAside(wish.value.trim(), who.get(), undefined, +size.value); }, 'primary'));
 }
 function showReview() {
   const s = story, all = s.messages.length; if (!all) return toast('There is nothing to check yet.');
@@ -3965,6 +4217,7 @@ function showStories() {
     h('h3', {}, 'Current story'),
     h('div', { class: 'row' },
       btn('Edit setup', go(() => openSetup(story)), '', { disabled: !!run }), settings.crossover && btn('Travel to another universe', go(showTravel), '', { disabled: !!run }),
+      settings.freshStory && btn('Continue in a fresh story', go(showFresh), '', { disabled: !!run }), story.renewed && btn('Report of the fresh start', go(() => showRenewed(story))),
       btn('Rename', go(async () => { const t = await ask('Title', 'Rename', story.title); if (t) { story.title = t; save(); renderAll(); } })),
       btn('Duplicate', go(() => { const s = normStory(JSON.parse(snapshot(story))); s.id = uid(); s.title += ' (copy)'; make(s); })),
       btn('Export', go(() => download(fileName(story.title), exportText([story])))),
@@ -3988,8 +4241,8 @@ function showCopy() {
     (l.length > 0 || t.length > 0) && btn('Copy', () => {
       const ids = which.get(), got = [], full = []; $('#dlg').close();
       for (const x of l) if (ids.includes(x.id)) try {
-        const s = normStory(JSON.parse(localStorage.getItem(LIVE_PRE + 'story.' + x.id))); s.id = uid(); s.updatedAt = Date.now(); s.messages.slice(0, -20).forEach(m => delete m.trace);
-        if (!roomFor(K.story(s.id), JSON.stringify(s))) { full.push(s.title); continue; } addStory(s); got.push(s);
+        const s = normStory(JSON.parse(localStorage.getItem(LIVE_PRE + 'story.' + x.id))); s.id = uid(); s.updatedAt = Date.now(); slim(s);
+        if (!makeRoom(JSON.stringify(s).length)) { full.push(s.title); continue; } addStory(s); got.push(s);
       } catch { full.push(x.title); }
       if (ids.includes('*')) { templates = [...templates, ...t.flatMap(x => { try { return [readScenario(x)]; } catch { return []; } })]; saveTemplates(); }
       if (got.length) { for (const x of [...index]) { const s = loadStory(x.id); if (s?.fresh && s.fresh === s.updatedAt) { if (story === s) story = null; removeStory(x.id); } } openStory(got[0].id); }
@@ -4189,7 +4442,7 @@ function stepCard([id, info], changed = renderPane) {
       const eff = h('select', {}, EFFORTS.map(x => h('option', { value: x }, x))); eff.value = c.effort; eff.addEventListener('change', () => { settings.steps[id].effort = eff.value; upd(); });
       const d = h('details', { class: 'card', open: openCards.has('step-' + id) }, h('summary', {}, info.label, price), h('div', {}, h('label', { class: 'f' }, h('span', {}, 'Model'), model),
         h('div', { class: 'row' }, h('label', { class: 'f' }, h('span', {}, 'Temperature'), temp), h('label', { class: 'f' }, h('span', {}, 'Reasoning effort'), eff)),
-        id !== 'review' && btn('Use this model for all steps', () => { for (const [k, x] of Object.entries(settings.steps)) if (k !== 'review') x.model = model.value.trim() || DEFAULT_MODEL; upd(); changed(); toast('All steps now use this model.'); })));
+        !ON_TAP.includes(id) && btn('Use this model for all steps', () => { for (const [k, x] of Object.entries(settings.steps)) if (!ON_TAP.includes(k)) x.model = model.value.trim() || DEFAULT_MODEL; upd(); changed(); toast('All steps now use this model.'); })));
       d.addEventListener('toggle', () => d.open ? openCards.add('step-' + id) : openCards.delete('step-' + id)); note(); return d;
 }
 /* How one character stands with the others. */
@@ -4233,7 +4486,7 @@ function testStory() {
 }
 const testIdle = async () => { for (let i = 0; i < 1500 && (run || background.size); i++) await new Promise(z => setTimeout(z, 200)); };
 async function testSay(text, cheat) { $('#input').value = text; if (cheat) showCheat(true, cheat); const n = story.messages.length; await send(); await testIdle(); if (story.messages.length < n + 2) throw new Error('no reply'); }
-const BUILD = 12;      // goes up when prompts change, so that results can be compared
+const BUILD = 16;      // goes up when prompts change, so that results can be compared
 const TEST_STEPS = [
   ['relationships', async () => { await workOutBonds(); }],
   ['power', async () => { const p = readPower({ idea: 'Whenever I seal a deal with a handshake, I get a part of what the other person can do. Nobody else knows.' }); story.user.powers.push(p); await workOutPower(story, p, () => save(), () => {}, (x, bad) => { if (bad) throw new Error(x); }); if (!p.rules.trim() && !story.user.powers[0].rules.trim()) throw new Error('no rules'); }],
