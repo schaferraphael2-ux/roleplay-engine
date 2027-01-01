@@ -1228,11 +1228,23 @@ function goesBack(s, history, m) {
   if (!LEFT.test(t) || !at.length || s.characters.some(c => c.present && by([c]) && !/\b(?:leave|left|verlasse)\b/i.test(t))) return '';
   return `The message goes to somebody who was left somewhere. ${at.slice(0, 5).map(last).join(' ')} Find out who is meant. ${then} under exactly this name, never as somebody new.`;
 }
+/* What was said about the place where the scene is, or about the one in the message. The scene check reads only the last passages, and whoever
+   is waiting behind the curtain may have been named long before that. Facts first, then sentences from older passages. */
+function aboutPlace(s, history, m) {
+  const set = x => new Set(normWords(x).filter(w => w.length > 2 && !PLAIN.has(w) && !FILL.has(w) && !/^(?:room|back|front|inside|outside|near|next|old|street|house|place|floor|door)$/.test(w)).map(stemOf));
+  const here = set(s.scene.place), said = set((visible(m.text).match(/(?<=[\p{L},;] )\p{Lu}[\p{L}'’-]+/gu) || []).join(' ')), people = new Set(s.characters.flatMap(namesOf).concat(s.user.name).flatMap(x => normWords(x)).map(stemOf)); for (const x of people) { here.delete(x); said.delete(x); }
+  const fits = x => { const w = set(x), n = [...here].filter(y => w.has(y)).length; return here.size && n >= Math.min(2, here.size) || [...said].some(y => w.has(y)); };
+  const old = history.slice(-40, -3).filter(x => !x.aside && !x.brk).flatMap(x => visible(x.text).split(/(?<=[.!?…]["”“«»]?)\s+/)).filter(x => x.length < 300 && fits(x)), out = [];
+  for (const x of [...s.facts.map(f => f.text).filter(x => x && fits(x)).slice(-5), ...old.slice(-4)]) if (!out.some(y => sameText(x, y))) out.push(x.replace(/\s+/g, ' ').trim());
+  return out.slice(0, 7);
+}
+/* "I head to the man": somebody without a name is meant. */
+const toSomebody = t => new RegExp(`\\b(?:to|towards?|toward|up to|over to|meet|see|join|zu|zum|zur)\\s+(?:the|this|that|dem|der)\\s+(?:[\\p{Ll}-]+\\s+){0,2}(?:${PERSON_WORD}|mann|frau|voice|stimme)(?![\\p{L}])`, 'iu').test(t.replace(/"[^"]*"|“[^”]*”|„[^“”]*[“”]|«[^»]*»/g, ' '));
 function scenePrompt(s, history, userMsg) {
   const age = clockAge(s, history), hint = userMsg.skip ? 'The user pressed "Skip time". The answer must have "changed": true and a new time that is later than now.'
     : SKIP_WORDS.test(visible(userMsg.text)) ? 'The message may contain a time skip or an arrival. If it does, a new concrete time is required.'
     : age >= 10 ? `The clock has stood still for ${age} messages. Move the time forward by the minutes that the passages plausibly took. This counts as a change.` : '';
-  const back = goesBack(s, history, userMsg), hints = [hint, back].filter(Boolean).join('\n');
+  const back = goesBack(s, history, userMsg), some = !userMsg.skip && !back && toSomebody(visible(userMsg.text)) ? `${s.user.name} goes to somebody without saying a name. Find out from WHAT IS KNOWN ABOUT THIS PLACE and the recent passages who is waiting there, and list that person, with the name if it was said, also if it is not among the known characters. It is not the person who sent ${s.user.name} here or told them about it.` : '', known = aboutPlace(s, history, userMsg), hints = [hint, back, some].filter(Boolean).join('\n');
   return [{ role: 'system', content:
 `You track the scene of an interactive story. Decide whether the user's new message changes the place, the time or who is present, starting now.
 
@@ -1255,6 +1267,8 @@ Otherwise answer with one JSON object and nothing else:
 - Whoever goes in through a door to people they were just talking to finds them there, so list them under present.
 - Take the new place from the recent passages: whose door, whose cellar. Use a place from LAST SEEN only if it is really the one that is meant.
 - If the new place is where a known character lives or works, or belongs to them, that person is meant. List them with their exact name if they would be there at this time, and never invent somebody else for the same job.
+- Somebody who only gave a name or an address, sent ${s.user.name} here or is talked about is not here because of that. They are where LAST SEEN says, unless there was time and a reason to come.
+- Whoever was heard or seen there just now, for example as a voice from the next room, is there. If it is known who that is, use the name.
 - One entry per single person, never a group such as "two students". Leave out people without a role in the scene.
 - Use the exact names of known characters, also if the message uses a nickname, a title or a description for them. Judge by who is meant, not by similar spelling: Tasha and Natasha may be two people. Name new people as the world names them. If they have no name, use their role.
 - People listed under "Also here" are already here. Never list them under present. If the message is meant for them alone, reacts is an empty list.
@@ -1269,7 +1283,7 @@ ${list(s.characters.map(c => shortCard(c) + aliasNote(c)))}` },
   { role: 'user', content:
 `SCENE NOW
 ${sceneText(s)}
-${lastSeen(s, history).length ? `\nLAST SEEN, people who are not here\n${list(lastSeen(s, history))}\n` : ''}
+${lastSeen(s, history).length ? `\nLAST SEEN, people who are not here\n${list(lastSeen(s, history))}\n` : ''}${known.length ? `\nWHAT IS KNOWN ABOUT THIS PLACE or the one in the message\n${list(known)}\n` : ''}
 RECENT PASSAGES
 ${history.slice(-3).map(m => line(s, m)).filter(Boolean).join('\n\n') || '(none)'}
 
@@ -2073,7 +2087,10 @@ function applyScene(s, m, v) {
   let along = [], here;
   if (moved) {
     along = uniq(people(v.comes_along).map(x => findChar(s, x.name)?.id).filter(id => before.present.includes(id)));
-    const others = people(v.present).filter(x => !along.includes(findChar(s, x.name)?.id)).slice(0, Math.max(0, settings.maxPresent - along.length));
+    // "I head to the man" never means somebody known by name who was seen somewhere else minutes ago.
+    const wrong = x => { const c = findChar(s, x.name), i = c && !isDescription(c.name) && !before.present.includes(c.id) ? s.messages.findLastIndex(y => y !== m && !y.aside && sawLatest(y, c.id)) : -1, w = new Set(normWords(visible(m.text))); return i >= 0 && s.messages.length - i < 12 && !samePlace(seenAt(s, s.messages.filter(y => y !== m), c)?.[1].place || place, place) && !namesOf(c).some(n => isDescription(n) ? normWords(n).filter(y => !FILL.has(y)).length > 1 && normWords(n).every(y => FILL.has(y) || w.has(y)) : normWords(n).some(y => y.length > 2 && !PLAIN.has(y) && !FILL.has(y) && w.has(y))); };
+    const listed = people(v.present), meant = !m.skip && listed.length === 1 && toSomebody(visible(m.text)) && wrong(listed[0]) ? [] : listed;
+    const others = meant.filter(x => !along.includes(findChar(s, x.name)?.id)).slice(0, Math.max(0, settings.maxPresent - along.length));
     here = uniq([...along, ...others.map(get)]);
     // Going in through a door to the people one has just talked to there: they do not vanish.
     if (!here.length && /\binside\b/i.test(place) && /\b(?:outside|door|doorstep|landing|threshold|porch|gate)\b/i.test(s.scene.place)) here = before.present;
@@ -4899,7 +4916,7 @@ function testStory() {
 }
 const testIdle = async () => { for (let i = 0; i < 1500 && (run || background.size); i++) await new Promise(z => setTimeout(z, 200)); };
 async function testSay(text, cheat) { $('#input').value = text; if (cheat) showCheat(true, cheat); const n = story.messages.length; await send(); await testIdle(); if (story.messages.length < n + 2) throw new Error('no reply'); }
-const BUILD = 21;      // goes up when prompts change, so that results can be compared
+const BUILD = 22;      // goes up when prompts change, so that results can be compared
 const TEST_STEPS = [
   ['relationships', async () => { await workOutBonds(); }],
   ['power', async () => { const p = readPower({ idea: 'Whenever I seal a deal with a handshake, I get a part of what the other person can do. Nobody else knows.' }); story.user.powers.push(p); await workOutPower(story, p, () => save(), () => {}, (x, bad) => { if (bad) throw new Error(x); }); if (!p.rules.trim() && !story.user.powers[0].rules.trim()) throw new Error('no rules'); }],
