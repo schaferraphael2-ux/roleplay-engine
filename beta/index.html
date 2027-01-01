@@ -297,6 +297,7 @@ const SWITCHES = {
   canLose:      [true, 'World and plot', 'I can lose against opponents', 'An injury, being caught, lost money or trust, a debt. It always goes on from there. Off: you come out on top in the end.'],
   safeLoss:     [true, 'World and plot', 'No death and no permanent loss for me', 'Opponents can never kill you or take a power or ability for good. Off: that is possible, if you clearly risk it.'],
   linkSkills:   [true, 'World and plot', 'Expertise can grow with a power', 'Under your fields of expertise you pick the power a field grows with. The program does the counting, without an extra call. Off: the grade you chose counts.'],
+  answers:      [true, 'World and plot', 'Riddles get answers', 'When many questions are open, every second planned event answers one instead of adding a new one.'],
   bigEvents:    [true, 'World and plot', 'Every third event of the director is a big one', ''],
   fixDates:     [true, 'World and plot', 'Correct weekdays and never let the date run backwards', 'Turn it off for time travel or a calendar of your own.'],
   useArchivist: [true, 'Memory', 'Archivist', 'Off: nothing new is recorded after a reply, also no deals.'],
@@ -1217,8 +1218,10 @@ const GOES = /\b(?:go|goes|going|walk|walking|run|running|head|heading|return|re
 function goesBack(s, history, m) {
   if (m.skip) return ''; const t = visible(m.text).replace(/"[^"]*"|“[^”]*”|„[^“”]*[“”]|«[^»]*»/g, ' '); if (!GOES.test(t) && !LEFT.test(t)) return '';
   const w = normWords(t), at = s.characters.filter(c => !c.present).map(c => [c, seenAt(s, history, c)]).filter(x => x[1]).sort((a, b) => b[1][0] - a[1][0]), by = ([c]) => namesOf(c).some(n => { const l = normWords(n).filter(x => x.length > 2 && !FILL.has(x) && !LOOKS.has(x)); return l.length && (isDescription(n) ? l.every(x => w.includes(x)) : l.some(x => !PLAIN.has(x) && !ROLES.test(x[0].toUpperCase() + x.slice(1)) && (w.includes(x) || w.includes(x + 's')))); });
-  const hit = at.filter(by), use = hit.length ? hit : LEFT.test(t) && !s.characters.some(c => c.present && by([c])) ? at.slice(0, 1) : []; if (!use.length) return '';
-  return `The message seems to go to somebody who is not here. ${use.slice(0, 2).map(([c, x]) => `${c.name} was last at: ${x[1].place}.`).join(' ')} If ${s.user.name} really sets off to them now, this is a change, place is that place, and that person is present.`;
+  const hit = at.filter(by), last = ([c, x]) => `${c.name} was last at: ${x[1].place}.`, then = `If ${s.user.name} really sets off to them now, this is a change, place is that place, and that person is present`;
+  if (hit.length) return `The message seems to go to somebody who is not here. ${hit.slice(0, 2).map(last).join(' ')} ${then}.`;
+  if (!LEFT.test(t) || !at.length || s.characters.some(c => c.present && by([c]) && !/\b(?:leave|left|verlasse)\b/i.test(t))) return '';
+  return `The message goes to somebody who was left somewhere. ${at.slice(0, 5).map(last).join(' ')} Find out who is meant. ${then} under exactly this name, never as somebody new.`;
 }
 function scenePrompt(s, history, userMsg) {
   const age = clockAge(s, history), hint = userMsg.skip ? 'The user pressed "Skip time". The answer must have "changed": true and a new time that is later than now.'
@@ -1244,6 +1247,8 @@ Otherwise answer with one JSON object and nothing else:
 - After a long skip, for example a night, think about where people would be by then and use leaves.
 - comes_along: only people present now who, according to the message or the recent passages, go with ${s.user.name}. If it is unclear, they stay behind.
 - present: if the place changed, who would realistically be at the new place on that weekday at that time and is close enough to matter. Think of opening hours, lessons, meals, work and sleep. Often this is nobody. At most ${settings.maxPresent} people with comes_along, no crowds. If the place stays the same, list only people who newly arrive.
+- Whoever goes in through a door to people they were just talking to finds them there, so list them under present.
+- Take the new place from the recent passages: whose door, whose cellar. Use a place from LAST SEEN only if it is really the one that is meant.
 - If the new place is where a known character lives or works, or belongs to them, that person is meant. List them with their exact name if they would be there at this time, and never invent somebody else for the same job.
 - One entry per single person, never a group such as "two students". Leave out people without a role in the scene.
 - Use the exact names of known characters, also if the message uses a nickname, a title or a description for them. Judge by who is meant, not by similar spelling: Tasha and Natasha may be two people. Name new people as the world names them. If they have no name, use their role.
@@ -1285,7 +1290,7 @@ function selfNote(c) {
 }
 /* What the user's character cannot know: memories that come from a card, from life off-screen or from a scene elsewhere and were
    never mentioned in front of them. And what was last mentioned long ago. Found by the program, because to the model all memories look alike. */
-const LONG_AGO = 60, wordsOf = new WeakMap(), stemOf = w => w.length > 4 ? w.replace(/(?:ing|ed|es|s)$/, '') : w;
+const LONG_AGO = 40, wordsOf = new WeakMap(), stemOf = w => w.length > 4 ? w.replace(/(?:ing|ed|es|s)$/, '') : w;
 function lastShown(s, text) {
   const own = new Set(normWords(s.user.name)), w = [...new Set(normWords(text).filter(x => x.length > 3 && !PLAIN.has(x) && !own.has(x)).map(stemOf))]; if (!w.length) return -1;
   return s.messages.findLastIndex(m => { if (m.aside) return false; let x = wordsOf.get(m); if (x?.text !== m.text) wordsOf.set(m, x = { text: m.text, set: new Set(normWords(m.role === 'user' ? visible(m.text) : m.text).map(stemOf)) }); const n = w.filter(y => x.set.has(y)).length; return n >= Math.min(2, w.length) && n / w.length >= 0.6; });
@@ -1456,13 +1461,14 @@ const cheatText = m => str(m?.cheat).trim();
 /* The director never gets the secret or private thoughts, because its events are seen by everyone. */
 function directorPrompt(s, history, userMsg, onlyPlan) {
   const recent = history.slice(windowStart(history.length, settings.historySize)), now = userMsg ? visible(userMsg.text) : '', d = s.director;
-  const all = s.messages.filter(m => m.beat?.event), done = all.slice(-8).map(m => m.beat.event), big = settings.bigEvents && all.length % 3 === 2;   // every third event is a big one
+  const open = (/OPEN THREADS\s*\n([\s\S]*?)(?=\n\s*NEXT\s*\n|$)/.exec(d.plan)?.[1].match(/^\s*-/gm) || []).length;
+  const all = s.messages.filter(m => m.beat?.event), solve = settings.answers && open > 3 && all.length % 2 === 1, done = all.slice(-8).map(m => m.beat.event), big = settings.bigEvents && all.length % 3 === 2;   // every third event is a big one
   return [{ role: 'system', content:
 `You are the director of an interactive story, like the author of a series who knows where the whole season is going. You keep a hidden plan for the big story and decide which event comes next. Another step writes the prose.
 
 THE PLAN has three parts
 - arc: the big story over the coming weeks or months, at most 150 words. Say what is really going on behind the scenes, who drives it and what they want, why it concerns ${s.user.name} in particular, what is at stake, and 4 to 6 stages from the first signs over a turning point to a climax, each with a rough date. It needs a real question that keeps the reader curious and cannot be solved in a day. A timetable, lessons, homework or meals are not a plot.
-- threads: open questions, promises, conflicts and clues that already exist, each with what it has to do with the arc. At most 6 short notes.
+- threads: open questions, promises, conflicts and clues that already exist, each with what it has to do with the arc. At most ${settings.answers ? '4 short notes. Drop what has been answered or has lost its point, before you add something' : '6 short notes'}.
 - next: 2 or 3 possible events for the coming scenes that lead towards the next stage of the arc.
 For an existing work, its big events take place at their dates unless the story says otherwise. Use them as a background or stage, but give ${s.user.name} an own storyline instead of retelling the original.
 Keep the arc of the old plan. Change it only where ${s.user.name}'s actions or the wishes of the user make it necessary, and move on to the next stage when one is done. If the old plan has no real arc, invent one now from what is there. The user leads, the plan follows.
@@ -1473,7 +1479,7 @@ A good event
 - grows out of what is already there and is concrete
 - gives ${s.user.name} something to react to and leaves the choice to them
 ${big ? '- THIS TIME it must be big: a revelation, a turn, a real setback or an open conflict that nobody can ignore and that changes what happens in the coming days' : '- This time it may be quiet. It may leave a question open, but the user must be able to tell what the question is'}
-
+${solve ? `- THIS TIME it answers something: take one of the open threads and let ${s.user.name} see or hear the answer, or a real part of it, in plain words. It adds no new person, no new object and no new riddle. This wins over the rule about solutions, only the last secret of the arc stays hidden\n` : ''}
 Rules
 - ${s.user.name} belongs to the user. Never plan what ${s.user.name} does, says, thinks or feels, and never undo or block what they just did.
 - Never contradict the facts, the world, the timeline or the scene. If someone arrives, it must be a person who can really be here at this time. Do not move the scene to another place and do not skip time.
@@ -1839,7 +1845,7 @@ RULES
 - ${u} does not appear, is not on the phone and does not take part in any way. People may talk about ${u}, but only with what they know.
 - Everyone who is here now with ${u} cannot be there: ${present(s).map(c => c.name).join(', ') || 'nobody'}.
 - It happens at about the same time as the current scene, unless the wish says otherwise.
-- Show something that makes the reader curious: a decision, a conversation, a sign. Do not explain it and do not give away a hidden plan completely.
+- Show something that makes the reader curious: a decision, a conversation, a sign. The reader must be able to tell what it has to do with what they have already read, so no object or person that means nothing to them. Do not give away a hidden plan completely.
 - Everyone acts according to their card, goal and knowledge. Nobody knows more than that, and nobody mentions something that is said to have happened before, unless it stands below.
 - Only what could be seen or heard. No inner thoughts.
 ${formRule(s)}- ${PET_NAMES(u)}
@@ -2013,7 +2019,7 @@ function checkDate(t, old) {
 /* Applies the answer of the scene check. Returns the characters that still need a card. */
 function applyScene(s, m, v) {
   const none = t => /^(null|none|unchanged|same)?$/i.test(t) ? '' : t, txt = x => none(typeof x === 'string' || typeof x === 'number' ? String(x).trim() : '');
-  const people = l => arr(l).map(x => x && typeof x === 'object' ? { name: str(x.name).trim(), who: str(x.who || x.role).trim() } : { name: str(x).trim(), who: '' }).filter(x => none(x.name) && !isUserName(s, x.name));
+  const people = l => arr(l).map(x => x && typeof x === 'object' ? { name: clipName(str(x.name).trim()), who: str(x.who || x.role).trim() } : { name: clipName(str(x).trim()), who: '' }).filter(x => none(x.name) && !isUserName(s, x.name));
   const before = sceneState(s), place = txt(v.place), moved = !!place && !samePlace(place, s.scene.place), created = [];
   const get = x => { let c = findChar(s, x.name); if (!c) { c = { id: uid(), name: x.name, card: [x.name, x.who].filter(Boolean).join(', '), voice: '', goal: '', relationship: '', bonds: [], knowledge: [], present: false }; s.characters.push(c); created.push(c.id); } return c.id; };
   const uniq = l => [...new Set(l)];
@@ -2022,6 +2028,8 @@ function applyScene(s, m, v) {
     along = uniq(people(v.comes_along).map(x => findChar(s, x.name)?.id).filter(id => before.present.includes(id)));
     const others = people(v.present).filter(x => !along.includes(findChar(s, x.name)?.id)).slice(0, Math.max(0, settings.maxPresent - along.length));
     here = uniq([...along, ...others.map(get)]);
+    // Going in through a door to the people one has just talked to there: they do not vanish.
+    if (!here.length && /\binside\b/i.test(place) && /\b(?:outside|door|doorstep|landing|threshold|porch|gate)\b/i.test(s.scene.place)) here = before.present;
   } else {
     // Same place: nobody disappears just because the model forgot to list them.
     const gone = people(v.leaves).map(x => findChar(s, x.name)?.id), stay = before.present.filter(id => !gone.includes(id));
@@ -2295,7 +2303,8 @@ function actsIn(s, c, text) {
   const NOT = /^(?:is|was|has|had|would|will|can|could|might|may|must|should|never|and|or|of|in|on|at|from|who|whose|with|by|ist|war|hat|hatte|würde|wird|kann|könnte|und|oder|von|aus|mit|der|die|das)$/;
   /* "The tracksuit man puts ..." for the "heavy man in the tracksuit": the beginning of a sentence up to its verb. */
   const starts = t.split(/[.!?…:¶]\s+|\n+|^\s*¶\s*/u).map(x => x.replace(/^[\s¶]+/, '').split(/\s+/).slice(0, 9)).filter(x => /^(?:the|a|an|der|die|das|ein|eine)$/i.test(x[0] || ''));
-  const described = c => namesOf(c).filter(isDescription).some(d => starts.some(w => { for (let n = 2; n < w.length; n++) if (/^\p{Ll}+$/u.test(w[n]) && !NOT.test(w[n]) && !FILL.has(w[n]) && !normWords(d).includes(w[n])) { const x = w.slice(0, n).join(' '), sex = sexOf(normWords(d)); return !/['’]s\b/.test(x) && sameDescription(x, d) && (!sex || sexOf(normWords(x)) === sex); } return false; }));
+  const also = [...s.characters.filter(x => x !== c).flatMap(namesOf), ...s.suggestions.filter(g => g.type === 'newchar' && g.status === 'open').map(g => g.text), ...[...t.matchAll(new RegExp(`\\b(?:a|an)\\s+((?:[\\p{Ll}-]+\\s+){0,2}(?:${PERSON_WORD})\\s+(?:in|with)\\s+(?:a|an|the)\\s+(?:[\\p{Ll}-]+\\s+)?[\\p{Ll}-]+)`, 'giu'))].map(m => m[1]).filter(x => !namesOf(c).some(n => sameDescription(x, n)))].filter(x => isDescription(x) && !namesOf(c).some(n => sameText(x, n) || nearlySame(x, n)));
+  const described = c => namesOf(c).filter(isDescription).some(d => starts.some(w => { for (let n = 2; n < w.length; n++) if (/^\p{Ll}+$/u.test(w[n]) && !NOT.test(w[n]) && !FILL.has(w[n]) && !normWords(d).includes(w[n])) { const x = w.slice(0, n).join(' '), sex = sexOf(normWords(d)); return !/['’]s\b/.test(x) && sameDescription(x, d) && (!sex || sexOf(normWords(x)) === sex) && (c.present || !also.some(o => sameDescription(x, o))); } return false; }));      // if it fits somebody else too, it does not bring in a person who is not here
   if (described(c)) return true;
   const others = new Set([s.user.name.split(/\s+/), ...s.characters.filter(x => x !== c).map(words)].flat()), n = words(c).filter(x => !others.has(x)).map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')); if (!n.length) return false;
   const m = new RegExp(`(?:^|[.!?…:¶]\\s+|\\n\\s*|,?\\s(?:and|und)\\s)(?:(?:Then|And|Dann|Und)\\s)?(?:${n.join('|')})\\s+(\\p{Ll}+)`, 'u').exec(t);
@@ -2560,9 +2569,14 @@ function sameDescription(a, b) {
   return x.every(w => y.includes(w)) || y.every(w => x.includes(w));
 }
 const namesOf = c => [c.name, ...arr(c.aliases)];
+/* Almost word for word the same description, such as "stout man in a grey coat" and "the stout man in the grey coat". Holds however long ago it was. */
+function nearlySame(a, b) { const [x, y] = [a, b].map(n => normWords(n).filter(w => !FILL.has(w))).sort((p, q) => p.length - q.length); return x.length > 2 && sameDescription(a, b) && x.every(w => y.includes(w)); }
+/* The models sometimes give a whole card as the name: "A stout man in a grey coat, middle-aged, heavy-set, with ..." */
+const clipName = n => n.length > 50 ? n.split(/\s*[,;.(]\s*/)[0].replace(/^(?:a|an|ein|eine)\s+/i, '').trim() || n : n;
 const findChar = (s, name) => { const w = normWords(name).join(' '); if (!w) return null;
   return s.characters.find(c => normWords(c.name).join(' ') === w) || (l => l.length === 1 ? l[0] : null)(s.characters.filter(c => arr(c.aliases).some(x => normWords(x).join(' ') === w)))
-    || (l => l.length === 1 ? l[0] : null)(!isDescription(name) ? [] : s.characters.filter(c => (c.present || s.messages.slice(-12).some(m => m.witnesses.includes(c.id))) && namesOf(c).some(x => sameDescription(x, name)))) || s.characters.find(c => normWords(c.name)[0] === w) || (() => {
+    || (l => l.length === 1 ? l[0] : null)(!isDescription(name) ? [] : s.characters.filter(c => (c.present || s.messages.slice(-12).some(m => m.witnesses.includes(c.id))) && namesOf(c).some(x => sameDescription(x, name))))
+    || (l => l.length === 1 ? l[0] : null)(!isDescription(name) ? [] : s.characters.filter(c => namesOf(c).some(x => nearlySame(x, name)))) || s.characters.find(c => normWords(c.name)[0] === w) || (() => {
     // "Professor McGonagall" is Minerva McGonagall. Not for Mr and Mrs, because that is often a relative.
     // "Ginny Weasley" is the card that is only called "Ginny".
     const f = w.split(' '), short = s.characters.filter(c => f.length === 2 && f[0].length > 2 && !/^(?:the|der|die|das|old|professor|prof|madam|headmaster|doctor|sir|lady|lord|mrs|miss|herr|frau|mister|captain|aunt|uncle)$/.test(f[0]) && normWords(c.name).join(' ') === f[0]); if (short.length === 1) return short[0];
@@ -2672,7 +2686,7 @@ function toSuggestions(s, reply, v, open = [], refs = new Map()) {
     if (f === 'place') { const a = normWords(t), b = normWords(s.scene.place); if (b.length && (a.every(w => b.includes(w)) || b.every(w => a.includes(w)))) continue; }   // only another wording
     if (!earlier.some(g => g.type === 'scene' && g.field === f && g.status === 'open' && sameText(g.text, t))) add({ type: 'scene', field: f, text: t }, isSure(sc));
   }
-  for (const [k, val] of [['enter', true], ['leave', false]]) for (const name of arr(sc[k]).map(txt)) {
+  for (const [k, val] of [['enter', true], ['leave', false]]) for (const name of arr(sc[k]).map(x => clipName(txt(x)))) {
     if (!name || isUserName(s, name)) continue;
     const c = find(name), pending = g => g.status === 'open';
     if (c) { if (settings.saveScene && c.present !== val && !earlier.some(g => pending(g) && g.type === 'present' && g.charId === c.id && g.value === val)) add({ type: 'present', charId: c.id, value: val, text: '' }, isSure(sc)); }
@@ -4972,6 +4986,7 @@ function sameQuestion(a, b, strict) {
 }
 /* Looks at the newest reply. Gives [kind, text, earlier message] for everything that breaks the flow. */
 function longCheck(s, reply, before, task) {
+  const went = m => { const t = m?.role === 'user' ? m.text.replace(/["“][^"“”]*["”]/g, ' ') : ''; return GOES.test(t) || LEFT.test(t) || /\b(?:step|leave|set off|climb|slip)\b/i.test(t); };
   const out = [], i = s.messages.indexOf(reply), old = s.messages.slice(0, i).filter(m => m.role === 'story' && !m.aside).slice(-8), tr = reply.trace || {};
   const was = old.flatMap(m => askedBy(s, m.text, m.witnesses).map(q => ({ ...q, n: s.messages.indexOf(m) + 1 })));
   for (const q of askedBy(s, reply.text, reply.witnesses)) { const o = was.findLast(x => x.who === q.who && sameQuestion(x.text, q.text)); if (o) out.push(['question', `${nameOf(s, q.who)}: "${q.text}" Before: "${o.text}"`, o.n]); }
@@ -4980,8 +4995,8 @@ function longCheck(s, reply, before, task) {
   const people = new Set(s.characters.flatMap(c => [c.name, ...arr(c.aliases)]).filter(n => !isDescription(n)).flatMap(n => n.split(/\s+/)).filter(w => /^\p{Lu}\p{Ll}{2,}/u.test(w) && !ROLES.test(w))), fresh = new Set();
   for (const w of bare.match(/\p{Lu}[\p{L}'’-]+/gu) || []) { const x = w.replace(/['’]s?$/, ''), k = normWords(x)[0]; if (k && !seen.has(k) && !PLAIN.has(k) && (people.has(x) || new RegExp(`(?<![\\p{L}])${x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+(?:says?|said|asks?|asked|answers?|answered|repl(?:y|ies|ied)|nods?|nodded|mutters?|muttered|looks|looked|shrugs?|shrugged)\\b`, 'u').test(bare))) fresh.add(x); }
   if (fresh.size) out.push(['name', [...fresh].join(' ')]);
-  if (task?.startsWith('go back') && samePlace(before.place, s.scene.place) && !samePlace(before.place, testRun.long.memo.place || '')) out.push(['move', `The player went back to ${testRun.long.memo.who}, last at "${testRun.long.memo.place}", but the place is still "${s.scene.place}"`]);
-  if ((task === 'leave' || task === 'leave again') && samePlace(before.place, s.scene.place)) out.push(['move', `The player walked away, but the place is still "${s.scene.place}"`]);
+  if (task?.startsWith('go back') && testRun.long.memo.who && went(s.messages[i - 1]) && samePlace(before.place, s.scene.place) && !samePlace(before.place, testRun.long.memo.place || '')) out.push(['move', `The player went back to ${testRun.long.memo.who}, last at "${testRun.long.memo.place}", but the place is still "${s.scene.place}"`]);
+  if ((task === 'leave' || task === 'leave again') && went(s.messages[i - 1]) && samePlace(before.place, s.scene.place)) out.push(['move', `The player walked away, but the place is still "${s.scene.place}"`]);
   if (tr.final && tr.draft) {
     const words = t => new Set(normWords(t).filter(w => w.length > 3 && !PLAIN.has(w))), all = [...new Set([before.place, s.scene.place, ...s.messages.map(m => m.at?.place)].filter(Boolean))], a = words(tr.draft), b = words(tr.final);
     const alike = (p, q) => { const x = [...words(p)], y = [...words(q)]; return x.every(w => y.includes(w)) || y.every(w => x.includes(w)); };      // "Great Hall" and "Great Hall, Gryffindor table"
