@@ -296,6 +296,7 @@ const SWITCHES = {
   updateOld:    [true, 'Memory', 'Update entries that are over', 'When the crate has been sold, "has to sell the crate" becomes "has sold the crate", for everyone who saw it. With Undo.'],
   saveScene:    [true, 'Memory', 'Record scene changes that happen in a reply', ''],
   suggestPeople:[true, 'Memory', 'Suggest new characters who appear in a reply', ''],
+  autoPeople:   [true, 'Memory', 'Add new people without asking', 'Whoever acts in a reply joins the story at once, with a card, at most two per reply. Each new card costs a fraction of a cent. With Undo. Off: you accept each one.'],
   knowPeople:   [true, 'Memory', 'Recognise people and learn their real names', 'When the "man in the tracksuit" turns out to be Victor Ruiz, he is renamed and keeps everything else. Nicknames are remembered too. With Undo.'],
   condense:     [true, 'Memory', 'Condense old memories', 'When a character or the fact list has collected a lot, the oldest entries are merged into a few. With Undo. What you pinned or wrote yourself stays.'],
   autoSave:     [true, 'Memory', 'Save clear entries without asking', 'Off: you confirm everything, also relationships and deals.'],
@@ -325,7 +326,7 @@ const SWITCHES = {
   jsonMode:     [true, 'Technical', 'Ask for JSON mode', 'Turn it off if a model rejects it.'],
 };
 /* For "Only the basics": extras that cost calls or change the story by themselves. */
-const EXTRAS = ['growBonds', 'npcBonds', 'growGoals', 'offscreen', 'learnVoice', 'learnAuto', 'bigEvents', 'suggestPeople'];
+const EXTRAS = ['growBonds', 'npcBonds', 'growGoals', 'offscreen', 'learnVoice', 'learnAuto', 'bigEvents', 'suggestPeople', 'autoPeople'];
 
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const entry = text => ({ id: uid(), text });
@@ -2015,6 +2016,10 @@ function noteNewcomers(s, m) {
   if (!settings.useArchivist || !settings.suggestPeople || m.role !== 'story' || m.aside || m.brk || s.suggestions.some(g => g.type === 'newchar' && g.msgId === m.id)) return;
   for (const text of newcomers(s, m.text).slice(0, 1)) s.suggestions.push({ id: uid(), msgId: m.id, status: 'open', sure: false, type: 'newchar', text });
 }
+/* With the switch on, whoever is really here joins without a question. Somebody the user took out again has the status "rejected". */
+function joinStrangers(s) {
+  if (settings.autoPeople && settings.suggestPeople) for (const g of strangers(s).slice(0, 2)) { acceptSuggestion(s, g); g.auto = true; }
+}
 /* Produces one reply to userMsg (or simply continues, if userMsg is null). Appends it to the story. */
 async function generate(s, userMsg, retry) {
   const ctrl = new AbortController(); run = { ctrl, story: s }; ensurePrices(); tracks = []; soloTracks = false; clearErrors(); hideToast();
@@ -2023,6 +2028,7 @@ async function generate(s, userMsg, retry) {
   if (prev && !prev.at && !prev.aside && !prev.brk) prev.at = { ...s.scene };
   if (userMsg) { syncTruths(s, userMsg); if (s === story) refreshPane(); }
   for (const m of s.messages.slice(Math.max(0, at - 6, s.messages.slice(0, at).findLastIndex(x => x.move?.moved || x.jump || x.brk)), at)) noteNewcomers(s, m);      // in case the archivist missed somebody
+  joinStrangers(s);
   const ctx = { story: s, userMsg, history: s.messages.slice(0, at), notes: {}, direction: '', draft: '', final: '',
     trace: { status: '', draft: '', problems: [], auto: [], notes: {} }, flags: [], cost, signal: ctrl.signal, docs: new Set() };
   ctx.bill = biller(s, cost);
@@ -2208,9 +2214,10 @@ async function runArchivist(s, userMsg, reply, signal, bill) {
       if (reply.aside) { v.scene = null; v.powers = []; v.people = []; }
       if (JSON.stringify(sceneState(s)) !== scene) v.scene = null;     // the story has moved on, so this scene is out of date
       const found = toSuggestions(s, reply, v, open, refs.ref); s.suggestions.push(...found);
-      // Clear cases are saved directly. New characters always need a yes, because each one adds an API call per turn.
+      // Clear cases are saved directly. New characters have a switch of their own (joinStrangers).
       if (settings.autoSave) for (const g of found) if (g.sure && g.type !== 'newchar') { acceptSuggestion(s, g); g.auto = true; }
       if (!found.some(g => g.type === 'present' && g.value)) noteNewcomers(s, s.messages.find(m => m.id === first.id));
+      joinStrangers(s);
       s.messages.find(m => m.id === first.id).filed = true;
       if (s === story && found.some(g => g.auto)) refreshPane();
     }
@@ -3759,8 +3766,8 @@ function suggestionBox(sugs) {
   const kind = gs => ({ power: powerOf(gs[0]), fact: 'Fact', knowledge: `${who(gs)} now know${gs.length > 1 ? '' : 's'}`, scene: `Scene, ${gs[0].field}`, present: 'Scene', newchar: 'New character', update: gs[0].charId ? `${who(gs)}, memory ${gs[0].text ? 'updated' : 'over'}` : `Fact ${gs[0].text ? 'updated' : 'over'}`, name: gs[0].field === 'alias' ? 'Also called' : 'Name', tidy: gs[0].charId ? `${who(gs)}, memories condensed` : 'Facts condensed', life: `${who(gs)}, off-screen`, bond: gs[0].field === 'other' ? `${who(gs)}, relationship to ${toName(gs[0])}` : `${who(gs)}, ${{ relationship: 'relationship to ' + s.user.name, goal: 'new goal', voice: 'way of speaking' }[gs[0].field]}` })[gs[0].type] || gs[0].type;
   const text = g => g.type === 'update' ? (g.text ? `${g.text} (before: ${g.old})` : g.old) : g.type === 'name' ? (g.field === 'alias' ? `${g.old} is also called ${g.text}` : g.field === 'same' ? `${g.old} is the same person as ${g.text}` : `${g.old} is ${g.text}`) : g.type === 'power' ? `${EVENTS[g.event]}, ${g.text}${g.size ? ` (${g.size})` : ''}` : g.type === 'present' ? `${nameOf(s, g.charId) || '?'} ${g.value ? 'arrives' : 'leaves'}` : g.type === 'tidy' ? `${g.old.length} old entries became ${g.entries.length}: ${g.text.replace(/\n/g, ' ')}` : g.type !== 'bond' && g.type !== 'life' ? g.text : g.type === 'life' || g.field === 'goal' ? 'Hidden here because it may be a spoiler. You find it under Characters.' : g.note || g.text;
   const row = (gs, ...b) => h('div', { class: 'sug' }, h('div', { class: 't' }, h('span', { class: 'k' }, kind(gs)), text(gs[0])), b);
-  const isBond = g => (g.type === 'power' || g.type === 'name' && g.field !== 'alias' || settings.showBonds && g.type === 'bond' && (g.field === 'relationship' || g.field === 'other')) && g.status === 'accepted';       // worth seeing without a tap
-  const open = groups(sugs.filter(g => g.status === 'open')), saved = groups(sugs.filter(g => g.status === 'accepted' && !isBond(g))), id = sugs[0].msgId, out = sugs.filter(isBond).map(g => h('div', { class: 'moved bond' }, h('span', { title: g.text }, h('b', {}, (g.type === 'name' ? 'Name' : g.type === 'power' ? `${powerOf(g)} ${g.from === g.to ? g.to : `${g.from} → ${g.to}`}` : who([g]) + (g.field === 'other' ? ' → ' + toName(g) : '')) + ': '), text(g)), btn('Undo', () => act([g], false), 'plain')));
+  const isBond = g => (g.type === 'power' || g.type === 'newchar' && g.auto || g.type === 'name' && g.field !== 'alias' || settings.showBonds && g.type === 'bond' && (g.field === 'relationship' || g.field === 'other')) && g.status === 'accepted';       // worth seeing without a tap
+  const open = groups(sugs.filter(g => g.status === 'open')), saved = groups(sugs.filter(g => g.status === 'accepted' && !isBond(g))), id = sugs[0].msgId, out = sugs.filter(isBond).map(g => h('div', { class: 'moved bond' }, h('span', { title: g.text }, h('b', {}, (g.type === 'name' ? 'Name' : g.type === 'newchar' ? 'New character' : g.type === 'power' ? `${powerOf(g)} ${g.from === g.to ? g.to : `${g.from} → ${g.to}`}` : who([g]) + (g.field === 'other' ? ' → ' + toName(g) : '')) + ': '), text(g)), btn('Undo', () => act([g], false), 'plain')));
   if (saved.length) {
     const d = h('details', { class: 'saved', open: openSaved.has(id) }, h('summary', {}, `Saved ${saved.length} ${saved.length > 1 ? 'entries' : 'entry'}`), saved.map(gs => row(gs, btn('Undo', () => act(gs, false), 'plain'))));
     d.addEventListener('toggle', () => d.open ? openSaved.add(id) : openSaved.delete(id)); out.push(d);
@@ -4226,7 +4233,7 @@ function testStory() {
 }
 const testIdle = async () => { for (let i = 0; i < 1500 && (run || background.size); i++) await new Promise(z => setTimeout(z, 200)); };
 async function testSay(text, cheat) { $('#input').value = text; if (cheat) showCheat(true, cheat); const n = story.messages.length; await send(); await testIdle(); if (story.messages.length < n + 2) throw new Error('no reply'); }
-const BUILD = 11;      // goes up when prompts change, so that results can be compared
+const BUILD = 12;      // goes up when prompts change, so that results can be compared
 const TEST_STEPS = [
   ['relationships', async () => { await workOutBonds(); }],
   ['power', async () => { const p = readPower({ idea: 'Whenever I seal a deal with a handshake, I get a part of what the other person can do. Nobody else knows.' }); story.user.powers.push(p); await workOutPower(story, p, () => save(), () => {}, (x, bad) => { if (bad) throw new Error(x); }); if (!p.rules.trim() && !story.user.powers[0].rules.trim()) throw new Error('no rules'); }],

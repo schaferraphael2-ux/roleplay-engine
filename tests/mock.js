@@ -8,3 +8,4 @@ window.fetch=async(u,o)=>{ if(!o) throw new Error('x'); const b=JSON.parse(o.bod
 window.W=ms=>new Promise(z=>setTimeout(z,ms)); window.idle=async()=>{for(let i=0;i<400&&(run||background.size);i++)await W(10)};
 window.say=async t=>{$('#input').value=t; await send();};
 store.set(K.key,'sk-test-123456789');
+settings.autoPeople=false;      // most checks accept new people by hand
