@@ -406,10 +406,10 @@ const POWER_SIZES = { small: 1, medium: 3, big: 10 };
 const POWER_STATES = { active: 'active', done: 'fulfilled or over', broken: 'broken by you', other: 'broken by the other side', once: 'one-off' };
 const POWER_ENDS = { done: ['keep', 'lose'], broken: ['lose', 'keep', 'double'], other: ['keep', 'lose'] };
 const amount = (v, d, lo = 0) => Math.round(num(v, d, lo, 1e12) * 100) / 100;
-/* What an entry gives the user's character: [{ name, level, known }]. known: knowledge such as chemistry, which others may notice
+/* What an entry gives the user's character: [{ name, level, what, known }]. what: how far it goes. known: knowledge such as chemistry, which others may notice
    when it is explained. Anything else is an ability, and like all abilities the other characters are never told about it. */
-const GIFT_LEVEL = x => /^[A-GS]$/.test(str(x).trim().toUpperCase()) ? str(x).trim().toUpperCase() : 'B';
-const readGives = l => arr(l).map(x => typeof x === 'string' ? { name: x } : x).filter(x => x && typeof x === 'object' && str(x.name).trim()).map(x => ({ name: str(x.name).replace(/\s+/g, ' ').trim().slice(0, 80), level: GIFT_LEVEL(x.level), ...(x.known === true || str(x.kind).toLowerCase() === 'knowledge' ? { known: true } : {}) })).slice(0, 8);
+const GIFT_LEVEL = x => /^[A-GS]$/.test(str(x).trim().toUpperCase()) ? str(x).trim().toUpperCase() : 'C';
+const readGives = l => arr(l).map(x => typeof x === 'string' ? { name: x } : x).filter(x => x && typeof x === 'object' && str(x.name).trim()).map(x => ({ name: str(x.name).replace(/\s+/g, ' ').trim().slice(0, 80), level: GIFT_LEVEL(x.level), ...(str(x.what).trim() ? { what: str(x.what).replace(/\s+/g, ' ').trim().slice(0, 160) } : {}), ...(x.known === true || str(x.kind).toLowerCase() === 'knowledge' ? { known: true } : {}) })).slice(0, 8);
 /* grows: has a level. gives: can bring abilities. tells: what it can find out. Powers from before build 26 grow, and the rest is open. */
 const readPower = o => ({ id: str(o.id) || uid(), name: str(o.name), idea: str(o.idea), grows: o.grows !== false, gives: o.gives !== false, tells: str(o.tells), rules: str(o.rules), scale: str(o.scale), base: amount(o.base, 1),
   sizes: Object.fromEntries(Object.entries(POWER_SIZES).map(([k, v]) => [k, amount(o.sizes?.[k], v)])),
@@ -1189,7 +1189,7 @@ function experts(s) {
   const out = ownExperts(s), rank = k => Object.keys(LEVELS).indexOf(k);
   for (const { g, p } of gifts(s)) {
     const had = out.find(x => sameText(x.field, g.name));
-    if (!had) out.push({ id: '', field: g.name, level: g.level, via: powerName(p), ...(g.known ? {} : { hidden: true }) });
+    if (!had) out.push({ id: '', field: g.name, level: g.level, via: powerName(p), ...(g.what ? { what: g.what } : {}), ...(g.known ? {} : { hidden: true }) });
     else if (rank(g.level) > rank(had.level)) { if (!had.hidden && !g.known) had.seen ??= had.level; had.level = g.level; }
   }
   return out;
@@ -1197,9 +1197,9 @@ function experts(s) {
 /* What the other characters may notice: own fields with their own grade, and knowledge. Never a stolen ability. */
 const openExperts = s => experts(s).filter(x => !x.hidden).map(x => x.seen ? { ...x, level: x.seen } : x);
 const sureFields = s => openExperts(s).filter(x => SURE_LEVELS.includes(x.level)).map(x => x.field.trim()).join(', ');
-const expertLines = (s, as) => Object.keys(LEVELS).reverse().map(k => [(as === 2 ? openExperts(s) : experts(s)).filter(x => x.level === k).map(x => x.field.trim() + (as === 1 && x.via ? ` (through ${x.via})` : '')).join(', '), k]).filter(x => x[0])
+const expertLines = (s, as) => Object.keys(LEVELS).reverse().map(k => [(as === 2 ? openExperts(s) : experts(s)).filter(x => x.level === k).map(x => x.field.trim() + (as === 1 && x.via ? ` (through ${x.via}${x.what ? `: ${x.what}` : ''})` : '')).join(', '), k]).filter(x => x[0])
   .map(([f, k]) => `- ${f}${as === 1 ? ` (${k === 'infallible' ? k : 'level ' + k})` : ''}: ${as === 2 ? LEVELS[k][2].replace(/\bthey say\b/g, `${s.user.name} says`) : LEVELS[k][1]}`).join('\n');
-const expertText = s => experts(s).length ? `What ${s.user.name} explains, calculates or does in these fields, on a scale from G (lowest) to S and infallible:\n${expertLines(s, 1)}\nEstablished facts always count.` : '';
+const expertText = s => experts(s).length ? `What ${s.user.name} explains, calculates or does in these fields, on a scale from G (lowest) to S and infallible:\n${expertLines(s, 1)}\n${experts(s).some(x => x.via) ? 'For an ability gained through a power, the level says how strong it is, and what stands behind it is as far as it goes. If the rules of the power say that it always works, it works, but never beyond that.\n' : ''}Established facts always count.` : '';
 /* What it means that something counts as correct. Models like to get around a plain "do not call it wrong". */
 const ACCEPT = `Rejecting it in a roundabout way is just as wrong: calling it decoration, beside the point or not proper, not letting it count, telling them to leave it out, sending them back to the usual method, or having someone else show how it is done right. Modest or unsure wording such as "I think" or "not my best subject" does not make it wrong. This also wins over what anyone knew, said, wanted or doubted before: they were mistaken then and see now that it works.`;
 /* Rules and current state of the powers: for narrator, director, checker and archivist. Never for the other characters. */
@@ -4374,7 +4374,7 @@ function giftEditor(s, put, redraw) {
   return h('div', { class: 'gifts' }, h('span', { class: 'hint' }, 'Gained through your powers'), l.map(({ g, p, e }) => {
     const f = h('input', { value: g.name, 'aria-label': 'Gained ability' }); f.addEventListener('change', () => { g.name = f.value.trim() || g.name; put(); redraw(); });
     const v = h('select', { 'aria-label': `Level of ${g.name}` }, GRADES.slice().reverse().map(k => h('option', { value: k }, LEVELS[k][0]))); v.value = g.level; v.addEventListener('change', () => { g.level = v.value; put(); redraw(); });
-    return h('div', {}, h('div', { class: 'item' }, f, v, btn('✕', () => { const had = e.gives; e.gives = e.gives.filter(x => x !== g); if (!e.gives.length) delete e.gives; put(); redraw(); toast(`${g.name} removed.`, 'Undo', () => { e.gives = had; put(); redraw(); }); }, 'plain', { 'aria-label': `Remove ${g.name}` })), h('p', { class: 'hint' }, `${powerName(p)}${e.who ? `, from ${e.who}` : ''}${e.since ? `, ${e.since}` : ''}`));
+    return h('div', {}, h('div', { class: 'item' }, f, v, btn('✕', () => { const had = e.gives; e.gives = e.gives.filter(x => x !== g); if (!e.gives.length) delete e.gives; put(); redraw(); toast(`${g.name} removed.`, 'Undo', () => { e.gives = had; put(); redraw(); }); }, 'plain', { 'aria-label': `Remove ${g.name}` })), h('p', { class: 'hint' }, `${g.what ? `${g.what}. ` : ''}${powerName(p)}${e.who ? `, from ${e.who}` : ''}${e.since ? `, ${e.since}` : ''}`));
   }));
 }
 function expertEditor(s, put, redraw) {
@@ -4457,23 +4457,31 @@ const giftDue = (s, p) => !p.gives ? [] : p.entries.filter(e => !arr(e.gives).le
 /* Models asked for something random always name the same few things, so the program rolls the direction. */
 const DICE = ['strength and body', 'speed and reflexes', 'healing and endurance', 'sight, hearing, smell or touch', 'memory and thinking', 'a craft or trade', 'a weapon or a way of fighting', 'machines and technology', 'fire, cold, light, sound or electricity', 'moving through space, such as climbing, jumping or flying', 'stealth and hiding', 'people, voices and persuasion', 'animals and plants', 'shape, skin or size', 'art, music or languages', 'time, luck or foresight', 'matter and materials', 'driving, steering or navigating'];
 const roll = l => l[Math.floor(Math.random() * l.length)];
-function grantPrompt(s, p, l) {
+/* How strong a gift is follows from what the entry was worth, not from the taste of the model: [chance of something supernatural, grades]. */
+const GIFT_DICE = { small: [0.15, 'EEDDDDDCCC'], medium: [0.4, 'DDCCCCCBBB'], big: [0.65, 'CBBBBAAAAS'] };
+const GIFT_SCOPE = { small: 'a modest knack: a little better than most people at one narrow thing, or a faint supernatural trace with a clear limit', medium: 'a solid ability that helps in the right situation, and has a clear limit', big: 'a strong ability that can decide a situation' };
+const giftSize = (p, e) => !p.grows || !e.gain ? '' : Object.keys(POWER_SIZES).sort((a, b) => Math.abs(p.sizes[a] - e.gain) - Math.abs(p.sizes[b] - e.gain))[0];
+const giftDice = (p, e) => Object.fromEntries((giftSize(p, e) ? [giftSize(p, e)] : Object.keys(GIFT_DICE)).map(k => [k, { level: roll([...GIFT_DICE[k][1]]), nature: Math.random() < GIFT_DICE[k][0] ? 'supernatural' : 'natural' }]));
+function grantPrompt(s, p, l, dice) {
   const u = s.user.name;
   return [{ role: 'system', content:
 `You carry out the rules of a power in an interactive story. The user's character ${u} has the power below. For each new entry you decide which ability it brings.
 
 - Go strictly by the rules. If they say that such an entry brings an ability, skill or knowledge, name it. If they say nothing like that, for example because the power only becomes stronger, "gives" is an empty list. If the ability only comes later, for example when the deal is fulfilled, "gives" is empty and "later" is true.
-- If the rules leave the ability open or to chance, make one up: concrete, useful in scenes, and possible in this world. Use the direction that was rolled for the entry, unless the rules or their examples exclude it. It has nothing to do with what the deal was about, unless the rules say so.
+- If the rules leave the ability open or to chance, make one up: concrete and possible in this world. Use the direction that was rolled for the entry, unless the rules or their examples exclude it. It has nothing to do with what the deal was about, unless the rules say so.
 - If the rules say it comes from the other person, take something this person can really do.
 - Exactly as many as the rules give, normally one. Nothing that ${u} already has, and nothing that is nearly the same.
 - "name": 1 to 5 words that say plainly what ${u} can do, such as Lockpicking, Night vision or Breathing under water. No title, no flowery name.
-- "level": how well ${u} masters it, from G (clueless) over C (average) and A (great) to S (master). What the rules say about strength or reliability counts. If they say nothing, B.
+- HOW STRONG: the size of the entry decides. ${Object.entries(GIFT_SCOPE).map(([k, x]) => `${k[0].toUpperCase() + k.slice(1)}: ${x}.`).join(' ')} A favour or an errand never brings something great. That an ability always works or stays for good says nothing about how strong it is. If an entry has several sizes below, choose the one that fits what it cost or was worth, compared with the examples in the rules.
+- "size": that size. The level was rolled for it, so choose an ability that fits this level, from E (weak) over C (average) and A (great) to S (master).
+- "what": at most 15 words: what ${u} can do with it, and where it ends, with a measure if possible, such as "sees shapes in the dark up to five metres away, no colours".
+- "level": leave it empty. Only if the rules themselves name a grade, or say that ${u} is as good as the other person, give it here.
 - "kind": "knowledge" for a subject somebody can explain, such as chemistry, otherwise "ability".
 - ${LIMITS}
 - Write in the language of the rules.
 
 Answer with one JSON object and nothing else, one item for each entry:
-{"entries": [{"entry": 1, "gives": [{"name": "...", "level": "B", "kind": "ability"}], "later": false}]}
+{"entries": [{"entry": 1, "size": "small", "gives": [{"name": "...", "what": "...", "level": "", "kind": "ability"}], "later": false}]}
 
 ${worldText(s) ? `WORLD\n${worldText(s)}\n\n` : ''}THE POWER
 ${powerRules({ ...s, user: { ...s.user, powers: [p] } }) || powerName(p)}${p.grows ? `\nLevel now: ${powerLevel(p)}` : ''}
@@ -4481,20 +4489,21 @@ ${powerRules({ ...s, user: { ...s.user, powers: [p] } }) || powerName(p)}${p.gro
 WHAT ${u.toUpperCase()} ALREADY HAS
 ${[s.user.card, s.user.abilities].filter(x => x.trim()).join('\n') || '-'}
 ${list([...new Set([...ownExperts(s).map(x => x.field), ...powers(s).flatMap(x => x.entries.flatMap(e => arr(e.gives).map(g => g.name)))])])}` },
-  { role: 'user', content: `NEW ENTRIES\n${l.map((e, i) => { const c = e.who && findChar(s, e.who); return `${i + 1}. ${entryText(e)} (${POWER_STATES[e.state]}). Rolled: ${roll(['natural', 'supernatural'])}, ${roll(DICE)}${c ? `. The other person: ${shortCard(c)}` : ''}`; }).join('\n')}` }];
+  { role: 'user', content: `NEW ENTRIES\n${l.map((e, i) => { const c = e.who && findChar(s, e.who); return `${i + 1}. ${entryText(e)} (${POWER_STATES[e.state]}). Direction: ${roll(DICE)}. ${Object.entries(dice[i]).map(([k, d]) => `Size ${k}: level ${d.level}, ${d.nature}`).join('; ')}${c ? `. The other person: ${shortCard(c)}` : ''}`; }).join('\n')}` }];
 }
 let grantBusy = false;
 async function grantGifts(s, signal, cost) {
   if (!settings.gainSkills || grantBusy || !store.get(K.key)) return; const due = powers(s).map(p => [p, giftDue(s, p)]).filter(x => x[1].length); if (!due.length) return; grantBusy = true;
   const own = signal ? null : new AbortController(), id = 'gifts'; if (own) { background.set(id, own); renderBusy(); }
   for (const [p, l] of due) {
-    const t = track(null, 'setup', `${powerName(p)}, new ability`), was = l.map(e => [e.id, e.state]), bill = biller(s, cost || { total: 0, steps: {} });
+    const t = track(null, 'setup', `${powerName(p)}, new ability`), was = l.map(e => [e.id, e.state]), dice = l.map(e => giftDice(p, e)), bill = biller(s, cost || { total: 0, steps: {} });
     try {
-      const v = await callStep({ step: 'setup', json: true, signal: signal || own.signal, bill: bill('setup'), onRetry: t.retry, messages: grantPrompt(s, p, l), handle: ({ value, cut }) => { if (cut || !Array.isArray(value.entries)) throw new StepError('json', 'The answer had none of the expected fields'); return value.entries; } });
+      const v = await callStep({ step: 'setup', json: true, signal: signal || own.signal, bill: bill('setup'), onRetry: t.retry, messages: grantPrompt(s, p, l, dice), handle: ({ value, cut }) => { if (cut || !Array.isArray(value.entries)) throw new StepError('json', 'The answer had none of the expected fields'); return value.entries; } });
       const now = s.user.powers.find(x => x.id === p.id), names = new Set([...ownExperts(s).map(x => x.field), ...arr(now?.entries).flatMap(e => arr(e.gives).map(g => g.name))].map(x => normWords(x).join(' ')));
       for (const [i, [eid, state]] of was.entries()) {
         const e = now?.entries.find(x => x.id === eid), x = v.find(y => parseInt(y?.entry) === i + 1); if (!e || e.state !== state || arr(e.gives).length || !x) continue;      // undone or changed meanwhile, or forgotten: next time
-        const gives = readGives(x.gives).filter(g => { const k = normWords(g.name).join(' '); if (names.has(k)) return false; names.add(k); return true; });
+        const d = dice[i][str(x.size).toLowerCase()] || dice[i].medium || Object.values(dice[i])[0], own = y => /^[A-GS]$/i.test(str(y?.level).trim());
+        const gives = readGives(arr(x.gives).map(y => typeof y === 'string' ? { name: y, level: d.level } : y && { ...y, level: own(y) ? y.level : d.level })).filter(g => { const k = normWords(g.name).join(' '); if (names.has(k)) return false; names.add(k); return true; });
         if (!gives.length && arr(x.gives).length) continue;      // only things that are there already: roll again next time
         if (gives.length) e.gives = gives; e.asked = state; if (!gives.length) continue;
         const g = s.suggestions.find(y => y.type === 'power' && y.refId === eid && !POWER_ENDS[y.event]); if (g) g.gives = copy(gives);
@@ -4503,6 +4512,19 @@ async function grantGifts(s, signal, cost) {
     } catch (e) { t.fail(e); if (isAbort(e)) break; }
   }
   grantBusy = false; if (own) background.delete(id); save(s); renderAll(); if (s === story) refreshPane();
+}
+/* Everything that was made up by chance once more. Nothing is lost if that fails. */
+async function rollAgain(s, p, put, redraw, say) {
+  if (powerBusy.has(p.id) || grantBusy) return; if (!store.get(K.key)) return say('Add your OpenRouter API key under Settings first.', true);
+  const had = copy(p.entries), old = new Map(had.filter(e => e.asked && arr(e.gives).length).map(e => [e.id, e.gives])), told = (id, l) => { const g = s.suggestions.find(y => y.type === 'power' && y.refId === id && !POWER_ENDS[y.event]); if (g) { if (l) g.gives = copy(l); else delete g.gives; } };
+  powerBusy.add(p.id); for (const e of p.entries) if (old.has(e.id)) { delete e.gives; delete e.asked; told(e.id); } redraw();
+  try { for (let i = 0, n = -1; i < 6 && n !== giftDue(s, p).length && giftDue(s, p).length; i++) { n = giftDue(s, p).length; await grantGifts(s); } }
+  finally {
+    const now = s.user.powers.find(x => x.id === p.id); let missed = 0;
+    for (const e of arr(now?.entries)) if (old.has(e.id) && !arr(e.gives).length) { e.gives = copy(old.get(e.id)); e.asked = e.state; told(e.id, e.gives); missed++; }
+    powerBusy.delete(p.id); put(); redraw();
+    setTimeout(() => toast(missed ? `${missed} could not be rolled again and stayed as they were.` : 'All of them were rolled again.', 'Undo', () => { const x = s.user.powers.find(y => y.id === p.id); if (x) { x.entries = x.entries.map(e => old.has(e.id) ? { ...e, gives: copy(old.get(e.id)) } : e); for (const [id, l] of old) told(id, l); put(); redraw(); } }));
+  }
 }
 async function findGifts(s, p, put, redraw, say) {
   if (powerBusy.has(p.id)) return; if (!store.get(K.key)) return say('Add your OpenRouter API key under Settings first.', true);
@@ -4558,8 +4580,9 @@ function powersEditor(s, put, redraw, say) {
       p.rules.trim() ? [h('p', {}, p.idea.trim() || p.rules.trim().split('\n')[0]), p.tells.trim() && h('p', { class: 'hint', style: 'white-space:pre-wrap' }, p.tells.trim()),
         p.grows && h('h3', {}, `Now: level ${powerLevel(p)}`),
         live.length > 0 && [h('span', { class: 'hint' }, 'Active now'), h('ul', { class: 'short' }, live.slice(-12).reverse().map(e => h('li', {}, entryText(e)))), live.length > 12 && h('p', { class: 'hint' }, `and ${live.length - 12} older ones`)],
-        mine.length > 0 && [h('span', { class: 'hint' }, 'Gained. You can change the grades under your expertise'), h('ul', { class: 'short' }, mine.map(({ g, e }) => h('li', {}, `${g.name} (${g.level})${e.who ? `, from ${e.who}` : ''}`)))],
+        mine.length > 0 && [h('span', { class: 'hint' }, 'Gained. You can change the grades under your expertise'), h('ul', { class: 'short' }, mine.map(({ g, e }) => h('li', {}, `${g.name} (${g.level})${e.who ? `, from ${e.who}` : ''}`, g.what && h('p', { class: 'hint', style: 'margin:0' }, g.what))))],
         p.gives && settings.gainSkills && settings.usePowers && s.messages.length > 0 && btn(busy ? 'Working...' : 'Fill in missing abilities', () => findGifts(s, p, put, redraw, say), '', { disabled: busy }),
+        p.gives && settings.gainSkills && settings.usePowers && mine.some(x => x.e.asked) && btn('Roll all random abilities again', () => rollAgain(s, p, put, redraw, say), 'plain', { disabled: busy }),
         h('p'), fold('-rules', 'Rules', '', field('Name', p, 'name', { store: put, after: () => { sum.textContent = powerName(p); } }), idea, h('p'), field('Rules', p, 'rules', { rows: 7, store: put }),
           tick('It grows and has a level', 'grows'), tick('It can give me new abilities', 'gives'), field('What it can find out (empty: nothing). The "?" above the text box follows this.', p, 'tells', { rows: 3, store: put, placeholder: 'Finds out: what somebody is thinking right now\nWhen: only while I touch them\nNot: memories, plans, people far away' })),
         (p.grows || p.gives) && fold('-count', p.grows ? 'Level and losses' : 'Losses', '', p.grows && [field('What the levels mean', p, 'scale', { rows: 5, store: put }),
@@ -4816,7 +4839,7 @@ function suggestionBox(sugs) {
   const powerOf = g => { const p = s.user.powers.find(x => x.id === g.powerId); return p ? powerName(p) : 'Power'; }, EVENTS = { start: 'new', done: 'fulfilled or over', broken: 'broken by you', other: 'broken by the other side', once: 'gained', spend: 'used up' };
   const toName = g => shortName(nameOf(s, g.to) || '?');
   const kind = gs => ({ power: powerOf(gs[0]), fact: 'Fact', knowledge: `${who(gs)} now know${gs.length > 1 ? '' : 's'}`, scene: `Scene, ${gs[0].field}`, present: 'Scene', newchar: 'New character', update: gs[0].charId ? `${who(gs)}, memory ${gs[0].text ? 'updated' : 'over'}` : `Fact ${gs[0].text ? 'updated' : 'over'}`, name: gs[0].field === 'alias' ? 'Also called' : 'Name', tidy: gs[0].charId ? `${who(gs)}, memories condensed` : 'Facts condensed', life: `${who(gs)}, off-screen`, bond: gs[0].field === 'other' ? `${who(gs)}, relationship to ${toName(gs[0])}` : `${who(gs)}, ${{ relationship: 'relationship to ' + s.user.name, goal: 'new goal', voice: 'way of speaking' }[gs[0].field]}` })[gs[0].type] || gs[0].type;
-  const text = g => g.type === 'update' ? (g.text ? `${g.text} (before: ${g.old})` : g.old) : g.type === 'name' ? (g.field === 'alias' ? `${g.old} is also called ${g.text}` : g.field === 'same' ? `${g.old} is the same person as ${g.text}` : `${g.old} is ${g.text}`) : g.type === 'power' ? `${EVENTS[g.event]}, ${g.text}${g.size ? ` (${g.size})` : ''}${arr(g.gives).length ? `. You can now: ${g.gives.map(x => `${x.name} (${x.level})`).join(', ')}` : ''}` : g.type === 'present' ? `${nameOf(s, g.charId) || '?'} ${g.value ? 'arrives' : 'leaves'}` : g.type === 'tidy' ? `${g.old.length} old entries became ${g.entries.length}: ${g.text.replace(/\n/g, ' ')}` : g.type !== 'bond' && g.type !== 'life' ? g.text : g.type === 'life' || g.field === 'goal' ? 'Hidden here because it may be a spoiler. You find it under Characters.' : g.note || g.text;
+  const text = g => g.type === 'update' ? (g.text ? `${g.text} (before: ${g.old})` : g.old) : g.type === 'name' ? (g.field === 'alias' ? `${g.old} is also called ${g.text}` : g.field === 'same' ? `${g.old} is the same person as ${g.text}` : `${g.old} is ${g.text}`) : g.type === 'power' ? `${EVENTS[g.event]}, ${g.text}${g.size ? ` (${g.size})` : ''}${arr(g.gives).length ? `. You can now: ${g.gives.map(x => `${x.name} (${x.level})${x.what ? `, ${x.what}` : ''}`).join('; ')}` : ''}` : g.type === 'present' ? `${nameOf(s, g.charId) || '?'} ${g.value ? 'arrives' : 'leaves'}` : g.type === 'tidy' ? `${g.old.length} old entries became ${g.entries.length}: ${g.text.replace(/\n/g, ' ')}` : g.type !== 'bond' && g.type !== 'life' ? g.text : g.type === 'life' || g.field === 'goal' ? 'Hidden here because it may be a spoiler. You find it under Characters.' : g.note || g.text;
   const row = (gs, ...b) => h('div', { class: 'sug' }, h('div', { class: 't' }, h('span', { class: 'k' }, kind(gs)), text(gs[0])), b);
   const isBond = g => (g.type === 'power' || g.type === 'newchar' && g.auto || g.type === 'name' && g.field !== 'alias' || settings.showBonds && g.type === 'bond' && (g.field === 'relationship' || g.field === 'other')) && g.status === 'accepted';       // worth seeing without a tap
   const open = groups(sugs.filter(g => g.status === 'open')), saved = groups(sugs.filter(g => g.status === 'accepted' && !isBond(g))), id = sugs[0].msgId, out = sugs.filter(isBond).map(g => h('div', { class: 'moved bond' }, h('span', { title: g.text }, h('b', {}, (g.type === 'name' ? 'Name' : g.type === 'newchar' ? 'New character' : g.type === 'power' ? `${powerOf(g)}${g.to === undefined ? '' : ` ${g.from === g.to ? g.to : `${g.from} → ${g.to}`}`}` : who([g]) + (g.field === 'other' ? ' → ' + toName(g) : '')) + ': '), text(g)), btn('Undo', () => act([g], false), 'plain')));
@@ -5332,7 +5355,7 @@ function testStory() {
 }
 const testIdle = async () => { for (let i = 0; i < 1500 && (run || background.size); i++) await new Promise(z => setTimeout(z, 200)); };
 async function testSay(text, cheat) { $('#input').value = text; if (cheat) showCheat(true, cheat); const n = story.messages.length; await send(); await testIdle(); if (story.messages.length < n + 2) throw new Error('no reply'); }
-const BUILD = 27;      // goes up when prompts change, so that results can be compared
+const BUILD = 28;      // goes up when prompts change, so that results can be compared
 const TEST_STEPS = [
   ['relationships', async () => { await workOutBonds(); }],
   ['power', async () => { const p = readPower({ idea: 'Whenever I seal a deal with a handshake, I get a part of what the other person can do. Nobody else knows.' }); story.user.powers.push(p); await workOutPower(story, p, () => save(), () => {}, (x, bad) => { if (bad) throw new Error(x); }); if (!p.rules.trim() && !story.user.powers[0].rules.trim()) throw new Error('no rules'); }],
