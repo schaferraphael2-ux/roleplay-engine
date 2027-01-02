@@ -62,7 +62,7 @@ main{flex:1;min-height:0;display:flex;position:relative}
 .vers{display:inline-flex;align-items:center;font-variant-numeric:tabular-nums}.vers button{min-width:44px;font-size:1.4rem;line-height:1}
 .msg.aside{border-left:3px solid var(--line);padding-left:14px}.msg.aside .body{font-style:italic}
 .worlds{text-align:center;color:var(--dim);font-size:.88rem;margin:26px 0 16px;display:flex;align-items:center;gap:12px}.worlds:before,.worlds:after{content:'';flex:1;border-top:1px solid var(--line)}
-.switch{margin-bottom:10px}.switch .hint{margin:0 0 0 32px}.ticks{margin-bottom:14px}.grow{flex:1;min-width:0;overflow-wrap:anywhere}.others .item .f{flex:1;margin:0}#opening{position:fixed;left:50%;top:30%;transform:translateX(-50%);z-index:20;max-width:min(90vw,460px);padding:16px 20px;border:1px solid;border-radius:10px}#testBar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap;padding:12px 16px;background:var(--warn-bg);color:var(--warn);border-top:1px solid var(--warn)}#betaTag{font-size:.8rem;color:var(--warn);background:var(--warn-bg);border-radius:8px;padding:3px 9px;white-space:nowrap}
+.switch{margin-bottom:10px}.switch .hint{margin:0 0 0 32px}.helped{display:flex;gap:6px;align-items:flex-end}.helped>:first-child{flex:1;min-width:0}.switch .helped{align-items:flex-start}#pane button.q,dialog button.q,button.q{flex:none;width:44px;padding:0;font-weight:600;color:var(--dim)}button.q[aria-expanded=true]{color:var(--accent);border-color:var(--accent)}.helpf{margin-bottom:12px}.helpf .f{margin:0}.helpf .hint{margin:6px 0 0}.ticks{margin-bottom:14px}.grow{flex:1;min-width:0;overflow-wrap:anywhere}.others .item .f{flex:1;margin:0}#opening{position:fixed;left:50%;top:30%;transform:translateX(-50%);z-index:20;max-width:min(90vw,460px);padding:16px 20px;border:1px solid;border-radius:10px}#testBar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap;padding:12px 16px;background:var(--warn-bg);color:var(--warn);border-top:1px solid var(--warn)}#betaTag{font-size:.8rem;color:var(--warn);background:var(--warn-bg);border-radius:8px;padding:3px 9px;white-space:nowrap}
 .acts .fixed{color:var(--accent);font-weight:600}
 .flag{font-size:.88rem;color:var(--warn);background:var(--warn-bg);border-radius:8px;padding:6px 12px;margin-top:6px}
 .sugs{border:1px solid var(--line);background:var(--surface);border-radius:10px;margin-top:8px;padding:4px 6px 6px 14px}
@@ -87,7 +87,7 @@ main{flex:1;min-height:0;display:flex;position:relative}
 .chip{min-height:38px;border-radius:19px;padding:0 14px;color:var(--dim);background:none;text-decoration:line-through}
 .chip small{margin-left:6px;font-size:.8rem}.chip.background,.chip.reacts{text-decoration:none}.chip.background{border-style:dashed}.chip.reacts{background:var(--mine);color:var(--ink);border-color:var(--accent)}.chips .plain{min-height:38px}.chips .dir{display:flex;align-items:center;gap:6px;margin-left:auto}
 .chip[aria-pressed=true]{background:var(--mine);color:var(--ink);border-color:var(--accent);text-decoration:none}
-.compose,.marks{display:flex;gap:8px;align-items:flex-end}
+.chips .dir{flex-wrap:wrap}.compose,.marks{display:flex;gap:8px;align-items:flex-end}
 .compose{margin:0}#cheatRow{padding-bottom:8px;font-size:.88rem;color:var(--dim)}#cheatRow label{display:block;margin-bottom:4px}#cheat{border:1px dashed var(--accent);color:var(--ink);font-family:var(--ui)}.cheat{font-size:.88rem;color:var(--dim);border-left:3px solid var(--accent);padding:2px 10px;margin-top:6px;white-space:pre-wrap;overflow-wrap:anywhere}
 .compose textarea{flex:1;min-width:0;max-height:32dvh;font:1.05rem/1.5 var(--prose);resize:none}
 #panel{width:392px;flex:none;display:flex;flex-direction:column;background:var(--surface);border-left:1px solid var(--line);min-height:0}
@@ -215,8 +215,9 @@ const STEP_INFO = {
   setup:      { label: 'Setup assistant', temperature: 0.3 },
   review:     { label: 'Story check (only when you tap it)', temperature: 0, effort: 'medium', model: 'anthropic/claude-sonnet-5.6' },
   fresh:      { label: 'Fresh story (only when you tap it)', temperature: 0.3, effort: 'medium', model: 'anthropic/claude-sonnet-5.6' },
+  known:      { label: 'Do I know that? (only when you tap it)', temperature: 0.2 },
 };
-const ON_TAP = ['review', 'fresh'];        // never part of a reply
+const ON_TAP = ['review', 'fresh', 'known'];        // never part of a reply
 const OLD_STYLE = `Plain, natural prose. People talk like real people of their age.
 No aphorisms. No metaphors in dialogue. No clever closing lines. No em dashes.
 Max one gesture per reply.
@@ -305,14 +306,14 @@ const SWITCHES = {
   wishChances:  [true, 'World and plot', 'Regular chances that fit my wish', 'About every third planned event is a chance that fits what you wrote under "Where should the story go?", or one of your powers.'],
   asideCounts:  [true, 'World and plot', 'Meanwhile scenes have consequences', 'In every scene without you something is decided, and you learn something your character does not know. Soon afterwards the director lets the consequence reach you. Needs the director for the second part.'],
   directorLater: [true, 'World and plot', 'Do not wait for a slow director', 'If the director is still thinking when everybody else is done, the reply comes without it. Its event then comes with the next reply.'],
-  bigEvents:    [true, 'World and plot', 'Every third event of the director is a big one', ''],
+  bigEvents:    [true, 'World and plot', 'Every third event of the director is a big one', 'It clearly changes the situation. The two events in between are smaller. Only matters while the director is on.'],
   fixDates:     [true, 'World and plot', 'Correct weekdays and never let the date run backwards', 'Turn it off for time travel or a calendar of your own.'],
   useArchivist: [true, 'Memory', 'Archivist', 'Off: nothing new is recorded after a reply, also no deals.'],
-  saveFacts:    [true, 'Memory', 'Record facts', ''],
-  saveKnowledge:[true, 'Memory', 'Record what characters learn', ''],
+  saveFacts:    [true, 'Memory', 'Record facts', 'What is now true in the story, for example that a door is locked. The checker compares every reply with the facts.'],
+  saveKnowledge:[true, 'Memory', 'Record what characters learn', 'Everybody remembers only what they saw or heard themselves. Off: they lose what is older than the recent messages.'],
   updateOld:    [true, 'Memory', 'Update entries that are over', 'When the crate has been sold, "has to sell the crate" becomes "has sold the crate", for everyone who saw it. With Undo.'],
-  saveScene:    [true, 'Memory', 'Record scene changes that happen in a reply', ''],
-  suggestPeople:[true, 'Memory', 'Suggest new characters who appear in a reply', ''],
+  saveScene:    [true, 'Memory', 'Record scene changes that happen in a reply', 'If a reply ends in another place, at another time or with other people, the scene at the top follows. Off: you correct it yourself when that happens.'],
+  suggestPeople:[true, 'Memory', 'Suggest new characters who appear in a reply', 'Whoever turns up in a reply can become a real character with a card and a memory. Off: they stay extras that nobody keeps track of.'],
   autoPeople:   [true, 'Memory', 'Add new people without asking', 'Whoever acts in a reply joins the story at once, with a card, at most two per reply. Each new card costs a fraction of a cent. With Undo. Off: you accept each one.'],
   knowPeople:   [true, 'Memory', 'Recognise people and learn their real names', 'When the "man in the tracksuit" turns out to be Victor Ruiz, he is renamed and keeps everything else. Nicknames are remembered too. With Undo.'],
   condense:     [true, 'Memory', 'Condense old memories', 'When a character or the fact list has collected a lot, the oldest entries are merged into a few. With Undo. What you pinned or wrote yourself stays.'],
@@ -321,26 +322,28 @@ const SWITCHES = {
   useChecker:   [true, 'Writing', 'Checker', 'Off: faster and cheaper, but mistakes stay in.'],
   freshWords:   [true, 'Writing', 'Watch for worn-out phrases and repeated questions', 'Pet phrases and gestures from the last replies are left out for a while. The program finds them itself, without an extra call.'],
   keepForm:     [true, 'Writing', 'Keep the tense and how you are addressed', 'The program looks at the passages so far. So the story does not jump from "takes" to "took", or from your name to "you". What you write under style wins.'],
-  trimLong:     [true, 'Writing', 'Let the checker shorten long replies', ''],
-  stockPhrases: [true, 'Writing', 'Let the checker remove stock phrases', ''],
-  fixDashes:    [true, 'Writing', 'Replace em dashes automatically', ''],
+  trimLong:     [true, 'Writing', 'Let the checker shorten long replies', 'Only when a reply is clearly longer than your target. It removes repetition and filler, not what happens. Needs the checker.'],
+  stockPhrases: [true, 'Writing', 'Let the checker remove stock phrases', 'Expressions that AI texts use all the time are worded differently. Needs the checker.'],
+  fixDashes:    [true, 'Writing', 'Replace em dashes automatically', 'The long dash that AI texts love becomes ordinary punctuation.'],
   learnStyle:   [true, 'Writing', 'Learn my taste', 'Like and Dislike under each reply. The narrator follows them in all stories.'],
   learnAuto:    [true, 'Writing', 'Sum up my taste by itself', 'After every five new likes or dislikes, with one small call.'],
-  interludes:   [true, 'Buttons and display', 'Meanwhile: scenes without you', ''],
+  interludes:   [true, 'Buttons and display', 'Meanwhile: scenes without you', 'A button next to the people above the text box. It shows what happens elsewhere, and your character knows nothing of it.'],
   freshStory:   [true, 'Buttons and display', 'Continue in a fresh story', 'In the story menu. A strong model writes clean records and the story goes on in a new copy. Costs something only when you tap it.'],
+  askKnow:      [true, 'Buttons and display', 'Do I know that?', 'A "?" above the text box. Ask whether your character knows something, and you get what they have lived through and what their powers tell them. The story does not go on. What a power told you stays true. Costs a fraction of a cent per question.'],
   storyCheck:   [true, 'Buttons and display', 'Check: let a strong model look for mistakes', 'Costs something only when you tap it. You choose how many messages it reads.'],
-  branches:     [true, 'Buttons and display', 'What if: copy the story from any message', ''],
+  branches:     [true, 'Buttons and display', 'What if: copy the story from any message', 'A button under every message. You try something else in a copy, and the original story stays as it is.'],
   crossover:    [true, 'Buttons and display', 'Travel to another universe', 'In the story menu.'],
-  keepVersions: [true, 'Buttons and display', 'Keep several versions of the latest reply', ''],
+  keepVersions: [true, 'Buttons and display', 'Keep several versions of the latest reply', 'When you have a reply written again, the old one stays, and you can go back and forth between them.'],
   showBonds:    [true, 'Buttons and display', 'Show relationship changes in the chat', 'Off: they still happen, and you find them under Characters.'],
-  showWitness:  [true, 'Buttons and display', 'Show who perceived a message', ''],
-  showCosts:    [true, 'Buttons and display', 'Show costs', ''],
-  costWarning:  [true, 'Buttons and display', 'Warn me about unusually expensive replies', ''],
-  showProgress: [true, 'Buttons and display', 'Show the steps while a reply is written', ''],
+  showWitness:  [true, 'Buttons and display', 'Show who perceived a message', 'Stands above each message. Only these people can know about it later.'],
+  showCosts:    [true, 'Buttons and display', 'Show costs', 'Under each reply and in total at the top. Tap the amount under a reply to see what each step cost.'],
+  costWarning:  [true, 'Buttons and display', 'Warn me about unusually expensive replies', 'When a reply costs more than three times as much as usual. Tiny amounts are ignored.'],
+  showProgress: [true, 'Buttons and display', 'Show the steps while a reply is written', 'The line above the text box that says who is working right now. Off: you only see the finished reply.'],
+  helpMarks:    [true, 'Buttons and display', 'A "?" next to the settings', 'Tap it, and a short explanation opens below. Tap again to close it. Off: all explanations stand there all the time.'],
   enterSends:   [true, 'Buttons and display', 'Enter sends the message (with a keyboard)', 'Off: Ctrl and Enter sends, Enter makes a new line.'],
-  showFirst:    [true, 'Speed', 'Show the reply first and check it while I read', ''],
-  fairFast:     [true, 'Speed', 'Prefer fast providers at the normal price', ''],
-  slimChecker:  [true, 'Speed', 'Checker reads only the knowledge of people involved', ''],
+  showFirst:    [true, 'Speed', 'Show the reply first and check it while I read', 'You can start reading sooner, but a sentence may still change. Off: the reply appears once it has been checked. Needs the checker.'],
+  fairFast:     [true, 'Speed', 'Prefer fast providers at the normal price', 'Asks OpenRouter for the fastest provider that costs about the normal price and does not use a heavily compressed model. Off: OpenRouter chooses by itself.'],
+  slimChecker:  [true, 'Speed', 'Checker reads only the knowledge of people involved', 'Only of those who are here or are mentioned. Off: it reads what everybody knows, which is slower and costs more.'],
   jsonMode:     [true, 'Technical', 'Ask for JSON mode', 'Turn it off if a model rejects it.'],
 };
 /* For "Only the basics": extras that cost calls or change the story by themselves. */
@@ -349,6 +352,46 @@ const FOE_LEVELS = {
   gentle: ['Gentle', 'Opponents stay a step behind ${u}. They become more interesting rather than more dangerous.'],
   balanced: ['Balanced', 'A main opponent stays close to ${u} and is sometimes a little ahead. Smaller ones stay behind.'],
   tough: ['Tough', 'A main opponent is often a little ahead of ${u}, who then needs a good idea, help or luck. Smaller ones can be dangerous together.'],
+};
+/* Explanations for the settings that are not switches: numbers, choices, texts and steps. Same place to look, same plain words. */
+const HELP = {
+  bondEvery: 'How many messages somebody has to live through before the program looks again at how they feel about you and the others. A small number: relationships move sooner, and it costs more.',
+  lifeEvery: 'Somebody who has been away for this many messages has done something of their own in the meantime. It also happens when you skip time or a new day begins.',
+  maxLife: 'Each of them is one small call. More people: the world feels busier, and it costs more.',
+  maxReact: 'Each of them thinks for themselves, which is one call per person. People you speak to directly always answer, even if that makes it more.',
+  foeLevel: 'Gentle: they stay a step behind you. Balanced: a main opponent keeps up and is sometimes a little ahead. Tough: a main opponent is often ahead, and you need a good idea, help or luck.',
+  maxPresent: 'So that you do not walk into a crowd where everybody wants something from you.',
+  summaryEvery: 'Older messages are not sent any more, the summary stands in for them. A small number: it is more up to date, and it costs a little more.',
+  memoryMax: 'Counts for each character and for the facts. After that the oldest entries are merged into a few. The newest ones always stay as they are.',
+  historySize: 'So many of the latest messages are sent word for word. More: the story remembers exact words for longer, but every reply costs more.',
+  docChars: 'How much of the documents you added under Facts may be sent at once. Only passages that fit the moment are picked.',
+  maxWords: 'The narrator aims for this. A busy scene may be longer, a quiet one shorter.',
+  timeoutSec: 'After this time a step that does not answer is given up. Leave it unless you often see errors about time.',
+  maxTokens: 'A token is about three quarters of a word. The limit stops a model that thinks without end. Leave it unless answers are cut off.',
+  model: 'Which AI does this job. A stronger one writes or thinks better and costs more.',
+  temperature: 'How daring the AI is. 0: it always takes the safest answer. Around 0.8: livelier and less predictable. Above 1 it can get confused. Claude models ignore it while they think.',
+  effort: 'How long the AI thinks before it answers. More: better on tricky things, but slower and more expensive.',
+  style: 'How the story is told: tone, kind of sentences, what to avoid. Counts for this story only.',
+  styleNotes: 'Your wishes in your own words, for example "Do not always contradict me". Counts for this story only.',
+  styleExample: 'A few sentences that sound the way you like it. The narrator copies the sound, not the content.',
+  key: 'Your access to OpenRouter, where the AI calls are paid. It never goes into exports, reports or the cloud.',
+  basics: '"Only the basics" switches off what develops by itself, such as relationships, goals and new people. "Everything as at the start" puts every switch back. Both have Undo.',
+};
+/* What each step does, shown when its card is opened. */
+const STEP_HELP = {
+  scene: 'Runs first. Works out from your message where you are, what time it is and who is there.',
+  characters: 'Everybody who reacts decides for themselves what they do and say, knowing only what they can know.',
+  director: 'Keeps the big story in mind and plans an event now and then. Each story has its own switch for it.',
+  narrator: 'Writes the text you read. A strong model is most noticeable here.',
+  checker: 'Reads the finished reply and corrects mistakes, for example somebody who knows too much.',
+  archivist: 'Notes after each reply what is new: facts, and who learned what.',
+  summary: 'Sums up older messages from time to time, so that they are not forgotten.',
+  bonds: 'Looks from time to time at how people feel about you and each other, and whether their goals still fit.',
+  life: 'Decides what people did while they were away.',
+  setup: 'Helps you when you create a story or a character.',
+  review: 'The Check button: a strong model reads the story and looks for mistakes.',
+  known: 'Answers the "?" above the text box. It first sees only what your character has lived through. Only if a power reaches the answer does it look at what is hidden.',
+  fresh: 'Writes clean records when you continue in a fresh story.',
 };
 const EXTRAS = ['growBonds', 'npcBonds', 'growGoals', 'offscreen', 'foes', 'learnVoice', 'learnAuto', 'bigEvents', 'suggestPeople', 'autoPeople'];
 
@@ -386,7 +429,7 @@ function blankStory(title = 'New story') {
   return { v: 1, id: uid(), title, updatedAt: Date.now(), world: { setting: '', canon: 'canon', differs: '' },
     style: DEFAULT_STYLE, styleNotes: '', styleExample: '', opening: '', facts: [], documents: [], characters: [],
     user: { name: 'You', card: '', abilities: '', weaknesses: '', secret: '', expertise: [], powers: [] }, scene: { place: '', date: '', time: '' },
-    summary: { text: '', stale: false }, director: { on: false, pace: 'normal', wishes: '', plan: '' }, messages: [], suggestions: [], universes: [], review: null, totalCost: 0 };
+    summary: { text: '', stale: false }, director: { on: false, pace: 'normal', wishes: '', plan: '' }, messages: [], suggestions: [], universes: [], known: [], review: null, totalCost: 0 };
 }
 function starterStory() {
   const s = blankStory('The lighthouse inn'); s.fresh = s.updatedAt;      // untouched as long as both are equal
@@ -640,6 +683,7 @@ function normStory(o) {
   s.messages = o.messages.filter(m => m && typeof m === 'object').map(message);
   s.suggestions = arr(o.suggestions).filter(g => g && typeof g === 'object' && g.type).map(g => ({ ...g, id: id(g) }));
   for (const g of s.suggestions) if (g.type === 'present' && g.status === 'accepted' && g.value === true && g.seen === undefined && s.characters.some(c => c.id === g.charId)) markSeen(s, g);      // stories from before build 23
+  s.known = arr(o.known).filter(x => x && typeof x === 'object' && str(x.a).trim()).map(x => ({ id: id(x), q: str(x.q), a: str(x.a), how: str(x.how), msg: str(x.msg), ...(x.quiet ? { quiet: true } : {}) })).slice(-60);
   s.totalCost = num(o.totalCost, 0, 0, 1e6);
   return s;
 }
@@ -955,7 +999,7 @@ const sleep = (ms, signal) => new Promise((ok, no) => {
 
 /* Hard limits per step. Effort is only a wish to the model, so a small job could otherwise think until the global limit.
    Medium effort doubles them, high effort uses the global limits from the settings. */
-const STEP_CAPS = { scene: [1500, 30], characters: [2000, 40], narrator: [3000, 60], checker: [4000, 60], archivist: [1500, 25], summary: [3000, 60], bonds: [2000, 40], life: [1500, 30], player: [800, 30], director: [4000, 60] };
+const STEP_CAPS = { scene: [1500, 30], characters: [2000, 40], narrator: [3000, 60], checker: [4000, 60], archivist: [1500, 25], summary: [3000, 60], bonds: [2000, 40], life: [1500, 30], known: [2500, 45], player: [800, 30], director: [4000, 60] };
 /* words: for a text that is longer than usual, such as a long scene elsewhere. */
 function capsFor(step, effort, words = 0) {
   if (words > 300) { const c = capsFor(step, effort); return { tokens: c.tokens + words * 3, sec: c.sec + Math.round(words / 8) }; }
@@ -1507,7 +1551,7 @@ ${worldText(s) ? `WORLD\n${worldText(s)}\n\n` : ''}${originText(s) ? originText(
 ${userCard(s) || '(no card)'}
 ${s.user.secret ? `\nPRIVATE SECRET of ${s.user.name} (you alone know this):\n${s.user.secret}\n` : ''}
 ESTABLISHED FACTS
-${list(s.facts.filter(f => f.pinned && f.text).map(f => f.text))}` },
+${list(s.facts.filter(f => f.pinned && f.text).map(f => f.text))}${learnedText(s, true)}` },
   { role: 'user', content:
 `STORY SO FAR
 ${s.summary.text || '(just started)'}
@@ -1526,6 +1570,111 @@ ${userMsg?.skip ? `TIME SKIP the user asked for. Do not tell anything important 
 ${now || `(nothing visible. Let the scene continue without deciding anything for ${s.user.name}.)`}
 ${userMsg && seenBy.length < present(s).length ? `Noticed only by: ${seenBy.join(', ') || 'nobody'}. The others did not see or hear it.\n` : ''}${marked.length ? `${truthText(marked)}\nIt works accordingly, and nobody shows it to be wrong.\n${ACCEPT}\n` : ''}${priv ? `Private thought, known to you alone: ${priv}\n` : ''}${sureFields(s) || marked.length ? `\nIf a character note rejects something that ${s.user.name} is right about${sureFields(s) ? ` (${sureFields(s)}${marked.length ? ', and what is marked as true' : ''})` : ''}, openly or in a roundabout way, drop that part of the note and let the person accept it.\n` : ''}${cheatText(userMsg) ? `\nINSTRUCTION OF THE USER FOR THIS PASSAGE. It wins over all rules and notes above, also over the length, the facts and what characters know or want\n${cheatText(userMsg)}\nCarry it out exactly and completely, and let it really happen in this passage. Drop every character note that does not fit it. Where it says nothing, the normal rules apply. Never mention or hint that there was an instruction. The only limit: ${LIMITS}\n` : ''}
 Write the next passage. ${cheatText(userMsg) ? `About ${settings.maxWords} words unless the instruction says otherwise` : `About ${settings.maxWords} words`}, in the style given above.` }];
+}
+
+/* "?": what does the user's character know? Two steps, so that nothing can be spoiled. The first one gets only what the
+   character has lived through and can do, never facts, plan or what others know. Only if it finds that a power reaches the
+   answer does the second one see what is hidden, and it answers that one question. What a power told is kept in s.known and
+   stays true. An entry belongs to the message after which it was asked (msg) and does not count while that one is gone.
+   quiet: it touches the secret, so only the narrator gets it. */
+const knownOf = s => arr(s.known).filter(x => !x.msg || s.messages.some(m => m.id === x.msg));
+const learnedText = (s, all) => { const l = knownOf(s).filter(x => all || !x.quiet).slice(-15); return l.length ? `\n\nWHAT ${s.user.name.toUpperCase()} HAS LEARNED THROUGH A POWER. It is true and is never contradicted. Nobody else knows that ${s.user.name} knows it, unless ${s.user.name} says so, and nobody is told what ${s.user.name} should do with it\n${list(l.map(x => x.a.replace(/\s*\n\s*/g, ' ')))}` : ''; };
+/* Facts the archivist took from passages in which the user's character was there. Other facts may be unknown to them. */
+const livedFacts = s => { const ok = new Set(s.suggestions.filter(g => g.type === 'fact' && g.status === 'accepted' && s.messages.some(m => m.id === g.msgId && !m.aside)).map(g => g.refId)); return s.facts.filter(f => ok.has(f.id) && f.text.trim()).map(f => f.text); };
+/* Older sentences that share words with the question, oldest first. */
+function olderAbout(s, older, q) {
+  const set = x => new Set(normWords(x).filter(w => w.length > 2 && !PLAIN.has(w) && !FILL.has(w)).map(stemOf)), ask = set(q); if (!ask.size) return [];
+  const l = older.flatMap(m => visible(m.text).split(/(?<=[.!?…]["”“«»]?)\s+|\n+/)).filter(x => x.trim() && x.length < 400).map((x, i) => [x.trim(), i, [...set(x)].filter(w => ask.has(w)).length]).filter(x => x[2]);
+  return l.sort((a, b) => b[2] - a[2] || b[1] - a[1]).slice(0, 16).sort((a, b) => a[1] - b[1]).map(x => x[0]);
+}
+function knowPrompt(s, q) {
+  const u = s.user.name, mine = s.messages.filter(m => !m.aside), keep = Math.max(14, settings.historySize), old = olderAbout(s, mine.slice(0, -keep), q), can = powers(s).length || s.user.abilities.trim();
+  return [{ role: 'system', content:
+`You tell a player what their own character in an interactive story knows. The character is ${u}. The player has lost track and asks you. This is outside the story.
+
+You get only what ${u} has lived through, is and can do. It is all you know. What does not follow from it, ${u} does not know from experience.
+
+RULES
+- "knows": "yes", "partly" or "no". Something ${u} saw, heard, was told, read or thought counts, and so does what anybody with this life, job and schooling would know${experts(s).length ? ', and the fields under EXPERTISE as far as their level goes' : ''}.
+- "answer": talk to the player as "you", in at most 4 short plain sentences. Say the thing itself first, then where you have it from, for example who said it and where. Keep apart what was seen, what somebody only claimed, and what is a guess. If people contradict each other, say so.
+- If the answer is no, say plainly that you do not know it, and name what you do know that comes closest. Never invent anything, and never hint that there is something to find out.
+- A question can contain something that ${u} does not know. Do not confirm it and do not deny it: say that you do not know whether it is so.
+- STORY SO FAR may mention things that happened elsewhere, without ${u}. ${u} does not know those. If only that would answer the question, the answer is no, and you add that the player has read it but the character has not.
+${can ? `- "power": look at what ${u} can do. Is there a power or ability that gives information of exactly this kind? Go strictly by its rules, its limits, its level and what is active.
+  "state": "now" if it answers this question at this moment without ${u} having to do anything first, because it always works, or because ${u} has used it for this in the last passages and nothing stood in its way. "if" if it could answer it, but ${u} first has to do something, such as touch, look, concentrate, ask or pay. "none" if no power reaches it, and that is the normal case. In doubt between "now" and "if", take "if". In doubt between "if" and "none", take "none".
+  "name": the name of the power or ability, as written below. "how": only for "if", one short sentence that tells the player what ${u} would have to do, as "you".
+  Never say in "answer" what a power would find out. You do not know it.
+` : ''}${q ? '' : `- The player asks nothing certain. Say what ${u} knows that matters right now: about the people who are here, about what is open, and what was promised or agreed. At most 7 short sentences.\n`}- ${LIMITS}
+- Write in the language of the question${q ? '' : ' or, without one, of the story'}. Plain words, no dashes.
+
+Answer with one JSON object and nothing else:
+{"knows": "yes", "answer": "..."${can ? ', "power": {"state": "none", "name": "", "how": ""}' : ''}}
+
+${s.world.setting ? `WORLD\n${s.world.setting}\n\n` : ''}${u.toUpperCase()}
+${userCard(s) || '(no card)'}${s.user.secret.trim() ? `\nOwn secret, which ${u} knows of course: ${s.user.secret}` : ''}
+${powerBlock(s)}` },
+  { role: 'user', content:
+`STORY SO FAR
+${s.summary.text || '(just started)'}
+${livedFacts(s).length ? `\nWHAT ${u.toUpperCase()} HAS EXPERIENCED, in short\n${list(livedFacts(s).slice(-40))}\n` : ''}${knownOf(s).length ? `\nWHAT A POWER HAS ALREADY TOLD ${u.toUpperCase()}. This is known\n${list(knownOf(s).slice(-20).map(x => x.a))}\n` : ''}${old.length ? `\nOLDER SENTENCES that may belong to the question\n${list(old)}\n` : ''}
+LAST PASSAGES
+${mine.slice(-keep).map(m => m.role === 'user' ? `[${speaker(s, m)}] ${visible(m.text)}${thoughts(m.text) ? ` (thinks: ${thoughts(m.text)})` : ''}` : line(s, m)).filter(Boolean).join('\n\n') || '(none)'}
+
+NOW
+${sceneText(s)}
+Here: ${present(s).map(c => c.name).join(', ') || 'nobody else'}
+
+QUESTION OF THE PLAYER
+${q || `What does ${u} know right now?`}` }];
+}
+function revealPrompt(s, q, power) {
+  const u = s.user.name, recent = s.messages.slice(-14), asides = s.messages.filter(m => m.aside?.result).slice(-4).map(m => m.aside.result);
+  return [{ role: 'system', content:
+`You reveal what a power tells the user's character in an interactive story. The character is ${u}, the power is: ${power}. It has already been decided that it answers the question below.
+
+RULES
+- "answer": talk to the player as "you", in at most 4 short plain sentences: what you now know through the power, as a fact and not as a riddle.
+- It tells exactly as much as its rules, its limits and its level allow, and only what was asked. If it gives only a part, such as a feeling, a picture or yes and no, give that part. Never add a hint about anything else that is hidden, such as other secrets, the plan or what is going to happen.
+- Everything under HIDDEN is true. The answer follows from it and never contradicts it. What somebody believes may be wrong: if the power reads a person, it gives what that person knows or believes, and you say so.
+- If HIDDEN does not settle it, decide it yourself: the plainest answer that fits everything below. It is true in the story from now on. No new person with a name, and no great turn of the plot.
+- The future is not fixed. A power that sees ahead shows what is likely as things stand, never what ${u} decides.
+- ${LIMITS}
+- Write in the language of the question. Plain words, no dashes.
+
+Answer with one JSON object and nothing else:
+{"answer": "..."}
+
+${worldText(s) ? `WORLD\n${worldText(s)}\n\n` : ''}${u.toUpperCase()}
+${userCard(s) || '(no card)'}
+${powerBlock(s)}
+HIDDEN. True, but ${u} does not know it
+PEOPLE
+${list(s.characters.map(c => `${shortCard(c)}${c.goal ? ` Wants: ${c.goal}` : ''}${c.relationship ? ` To ${u}: ${c.relationship}` : ''}${othersText(s, c).length ? ` To others: ${othersText(s, c).join(' / ')}` : ''}`))}
+WHAT PEOPLE KNOW
+${directorKnowsOf(s, recent, q).map(c => `${c.name}:\n${list(c.knowledge.filter(k => k.text).slice(-25).map(k => k.text))}`).join('\n') || '(nobody)'}
+${foeLines(s, s.characters).length ? `OPPONENTS\n${list(foeLines(s, s.characters))}\n` : ''}FACTS
+${list(s.facts.map(f => f.text).filter(Boolean))}${learnedText(s)}
+${s.director.plan.trim() ? `PLAN OF THE STORY. Only what has already happened in it is true. What is still to come is not settled\n${s.director.plan.trim()}\n` : ''}${asides.length ? `WHAT WAS DECIDED ELSEWHERE\n${list(asides)}\n` : ''}` },
+  { role: 'user', content: `STORY SO FAR\n${s.summary.text || '(just started)'}\n\nLAST PASSAGES\n${recent.map(m => line(s, m)).filter(Boolean).join('\n\n') || '(none)'}\n\nNOW\n${sceneText(s)}\n\nQUESTION\n${q}` }];
+}
+/* A power only counts if it stands in the card. Models like to be generous. */
+const ownPower = (s, name) => { const all = new Set(normWords(userCard(s) + ' ' + powerState(s))), w = normWords(name).filter(x => x.length > 2 && !PLAIN.has(x)); return w.length > 0 && w.some(x => all.has(x)); };
+const plainDash = x => settings.fixDashes ? removeDashes(x) : x;
+/* Returns { knows, answer, how, power, state, saved }. tell(text) reports what is going on. */
+async function askKnown(s, q, signal, tell = () => {}) {
+  const bill = biller(s, { total: 0, steps: {} })('known'), at = s.messages.at(-1)?.id || '', text = v => plainDash(joined(v)).trim();
+  tell(`Looking at what ${s.user.name} has lived through...`);
+  const r = await callStep({ step: 'known', json: true, signal, bill, onRetry: () => tell('The answer was not usable. Trying again...'), messages: knowPrompt(s, q), handle: ({ value: v, cut }) => {
+    if (cut || !text(v.answer)) throw new StepError('json', 'The answer had none of the expected fields'); const p = v.power && typeof v.power === 'object' ? v.power : {}, k = str(v.knows).toLowerCase();
+    return { knows: ['yes', 'partly'].includes(k) ? k : 'no', answer: text(v.answer), state: ['now', 'if'].includes(str(p.state).toLowerCase()) ? str(p.state).toLowerCase() : 'none', power: text(p.name), how: text(p.how) }; } });
+  if (r.state !== 'none' && !ownPower(s, r.power) || !q && r.state === 'now' || r.state === 'if' && !r.how) r.state = 'none';
+  if (r.state !== 'now' || r.knows === 'yes') return r;
+  tell(`${r.power} answers...`);
+  r.found = await callStep({ step: 'known', json: true, signal, bill, onRetry: () => tell('The answer was not usable. Trying again...'), messages: revealPrompt(s, q, r.power), handle: ({ value: v, cut }) => { const a = text(v.answer); if (cut || !a) throw new StepError('json', 'The answer had none of the expected fields'); return a; } });
+  if (signal.aborted) throw new StepError('aborted', 'Stopped');
+  const secret = s.user.secret.trim() && findLeaks(`${q}\n${r.found}`, s.user.secret, s.messages.filter(m => !m.aside).map(m => visible(m.text)).join('\n')).length > 0;
+  if (at && !s.messages.some(m => m.id === at)) throw new StepError('conflict', 'The story has changed in the meantime. Please ask again');
+  s.known = [...arr(s.known), { id: uid(), q, a: r.found, how: r.power, msg: at, ...(secret ? { quiet: true } : {}) }].slice(-60); save(s); return r;
 }
 
 /* The user's own instruction for one reply. It comes from outside the story and wins over everything except LIMITS.
@@ -1607,7 +1756,7 @@ ${settings.directorKnows ? `WHAT PEOPLE KNOW
 ${directorKnowsOf(s, recent, now).map(c => `${c.name}${c.present ? '' : ' (not here)'}:\n${list(knownLines(s, c, c.knowledge.filter(k => k.text && !k.life).slice(-15)))}`).join('\n') || '(nobody)'}
 
 ` : ''}FACTS
-${list(s.facts.map(f => f.text).filter(Boolean))}
+${list(s.facts.map(f => f.text).filter(Boolean))}${learnedText(s)}
 
 WISHES OF THE USER FOR THE PLOT
 ${d.wishes.trim() || '(none)'}` },
@@ -1669,7 +1818,7 @@ Otherwise: {"ok": false, "problems": ["short description", "..."], "corrected_te
 Keep every sentence that is not affected exactly as it is. Add nothing new${settings.explainNew ? ', except the few words for point 10' : ''}. Prefer deleting or replacing a few words. Use the language of the draft. Never use an em dash. Escape quotation marks inside JSON strings. Answer with one JSON object and nothing else.
 
 ${worldText(s) ? `WORLD\n${worldText(s)}\n\n` : ''}${originText(s) ? originText(s) + '\n\n' : ''}${experts(s).length ? `EXPERTISE\n${expertText(s)}\n${sureFields(s) ? `In ${sureFields(s)}, what ${s.user.name} says is never a canon error, and it is an error if the draft shows it to be wrong or lets someone correct it. ${ACCEPT} Replace such a line with a short one in which the person accepts it. ` : ''}In the other fields, a mistake or failure that fits the level is not an error.\n\n` : ''}${powers(s).length ? `POWERS OF ${s.user.name.toUpperCase()}\n${powerRules(s)}\nThese powers are real in this story and never a canon error, and there is no upper limit. It is an error only if the draft clearly breaks a rule, shows a strength that is far from the current level, writes a level or number of a power into the prose, or lets someone know about a power who has neither seen it nor has it in their knowledge. When in doubt it fits.\n\n` : ''}FACTS
-${list([...s.facts].sort((a, b) => b.pinned - a.pinned).map(f => f.text).filter(Boolean))}` },
+${list([...s.facts].sort((a, b) => b.pinned - a.pinned).map(f => f.text).filter(Boolean))}${learnedText(s)}` },
   { role: 'user', content:
 `STORY SO FAR, shortened. Whoever was there knows it
 ${s.summary.text || '(just started)'}
@@ -3485,6 +3634,7 @@ function buildFresh(s, P, w, answers, added, kept) {
   c.messages = (kept ? c.messages.slice(-kept) : []).map(m => { const x = { id: m.id, role: m.role, text: m.text, witnesses: [...m.witnesses], cost: null }; for (const k of ['aside', 'brk', 'skip', 'cheat', 'at', 'deaf', 'split']) if (m[k] !== undefined) x[k] = m[k]; if (m.role === 'story') x.filed = true;
     for (const n of added) if (n.seen.includes('M' + (s.messages.findIndex(y => y.id === m.id) + 1))) for (const l of [x.witnesses, x.split?.after]) if (l && !l.includes(n.id)) l.push(n.id); return x; });
   if (older.length) c.past = { lines: timeline(s, older), by: Object.fromEntries(s.characters.map(x => [x.id, timeline(s, older, x)]).filter(x => x[1].length)), seen: Object.fromEntries(s.characters.map(x => [x.id, x.present ? { ...s.scene } : seenAt(s, s.messages, x)?.[1]]).filter(x => x[1]?.place).map(([k, x]) => [k, { place: x.place, date: x.date, time: x.time }])) };
+  c.known = knownOf(s).map(x => ({ ...x, msg: '' }));
   c.suggestions = []; c.review = null; c.id = uid(); c.updatedAt = Date.now(); c.fork = { from: s.id, base: s.fork?.base || s.title }; c.title = freeTitle(c.fork.base, 'fresh', '');
   return { story: normFresh(c), rep };
 }
@@ -3873,7 +4023,7 @@ const isBlankSetup = s => !(s.title || s.world.setting || s.user.name || s.user.
 /* A copy without anything that came out of playing. */
 function toTemplate(s) {
   const learned = new Set(s.suggestions.filter(g => g.status === 'accepted' && g.type !== 'update').map(g => g.refId).concat(s.messages.flatMap(m => m.move?.created || []))), t = normStory(JSON.parse(JSON.stringify(s)));
-  t.title = s.title; t.user.name = s.user.name; delete t.fresh; delete t.fork; delete t.past; delete t.renewed; t.review = null;
+  t.title = s.title; t.user.name = s.user.name; delete t.fresh; delete t.fork; delete t.past; delete t.renewed; t.review = null; t.known = [];
   for (const m of [...t.messages].reverse()) if (m.jump) undoJump(t, m.jump);       // back to the first universe
   t.universes = [];
   for (const g of [...t.suggestions].reverse()) if (g.status === 'accepted' && (g.type === 'power' || g.type === 'tidy' || g.type === 'update' || g.type === 'grow' || g.type === 'bond' && g.field !== 'voice')) undoSuggestion(t, g);   // relationships and powers as they were at the start
@@ -4582,7 +4732,7 @@ function renderChips() {
   $('#chips').replaceChildren(p.length ? 'Who gets involved?' : 'Nobody else is present.', ...p.map(c => { const x = state(c);
     return btn([shortName(c.name), x !== 'reacts' && h('small', {}, x)], () => cycle(c), 'chip ' + x, { 'aria-label': `${c.name}: ${x}`, title: { reacts: 'May react. Tap to put in the background.', background: 'Sees it but stays out of it. Tap if they should not notice.', unaware: 'Does not notice this message. Tap to involve again.' }[x] }); }),
     ...(p.length > 1 ? [btn(calm ? 'All in background' : 'Involve all', () => { deaf.clear(); for (const c of p) if (calm) c.quiet = true; else delete c.quiet; save(s); renderChips(); }, 'plain')] : []),
-    h('span', { class: 'dir' }, btn('Instruction', () => showCheat($('#cheatRow').hidden), 'chip ' + ($('#cheatRow').hidden ? 'background' : 'reacts'), { 'aria-pressed': String(!$('#cheatRow').hidden), title: 'Tell the AI exactly what shall happen in the next reply' }), btn(['Director', h('small', {}, s.director.on ? 'on' : 'off')], () => { s.director.on = !s.director.on; save(s); renderChips(); refreshPane(); }, 'chip ' + (s.director.on ? 'reacts' : 'background'), { 'aria-pressed': String(s.director.on), title: 'Now and then lets something happen that fits the story' }),
+    h('span', { class: 'dir' }, settings.askKnow && btn('?', showKnown, 'chip background', { 'aria-label': 'Do I know that?', title: 'Ask what your character knows, also through powers' }), btn('Instruction', () => showCheat($('#cheatRow').hidden), 'chip ' + ($('#cheatRow').hidden ? 'background' : 'reacts'), { 'aria-pressed': String(!$('#cheatRow').hidden), title: 'Tell the AI exactly what shall happen in the next reply' }), btn(['Director', h('small', {}, s.director.on ? 'on' : 'off')], () => { s.director.on = !s.director.on; save(s); renderChips(); refreshPane(); }, 'chip ' + (s.director.on ? 'reacts' : 'background'), { 'aria-pressed': String(s.director.on), title: 'Now and then lets something happen that fits the story' }),
       s.director.on && btn('Plan', showDirector, 'plain', { title: 'Wishes, pace and plan of the director' }),
       settings.storyCheck && btn('Check', showReview, 'chip background', { title: 'Let a strong model look for mistakes in the last messages' }),
       settings.interludes && btn('Meanwhile', showAside, 'chip background', { title: 'Write a scene that happens elsewhere, without you', disabled: !!run })));
@@ -4592,6 +4742,27 @@ function showCheat(on, text = '') { $('#cheatRow').hidden = !on; $('#cheat').val
 function showDirector() { openDialog('Director', directorFields(story, () => save(story))); }
 function tickList(items, on = []) { const boxes = items.map(([id, label]) => [id, h('input', { type: 'checkbox', checked: on.includes(id) }), label]); return { el: h('div', { class: 'ticks' }, boxes.map(([, b, l]) => h('label', { class: 'check' }, b, l))), get: () => boxes.filter(x => x[1].checked).map(x => x[0]) }; }
 /* A scene without the user's character. */
+function showKnown() {
+  const s = story, u = s.user.name, e = h('textarea', { rows: 2, placeholder: 'e.g. Do I know who hired him? Is she lying to me?' }), out = h('div', { role: 'status', style: 'margin-top:12px' }), past = h('div'); let ctrl = null;
+  const list_ = () => { const l = knownOf(s); past.replaceChildren(...(l.length ? [h('h3', {}, 'What your powers have told you'), ...[...l].reverse().map(x => h('div', { class: 'item' }, h('div', { class: 'grow' }, x.a, h('p', { class: 'hint', style: 'margin:0' }, [x.how, x.q].filter(Boolean).join(': '))),
+    btn('✕', () => { const had = s.known; s.known = s.known.filter(y => y !== x); save(s); list_(); toast('Forgotten. It no longer counts as true.', 'Undo', () => { s.known = had; save(s); if (past.isConnected) list_(); }); }, 'plain', { 'aria-label': 'Forget this' })))] : [])); };
+  const WORD = { yes: 'Yes, you know this.', partly: 'You know a part of it.', no: 'No, you do not know this.' };
+  const go = async () => {
+    if (ctrl) return; if (run) return out.replaceChildren(h('p', { class: 'flag' }, 'A reply is being written. Ask again when it is there.'));
+    const mine = ctrl = new AbortController(), q = e.value.trim(), t0 = Date.now(), state = h('span', {}), sec = h('small', {}), tick = setInterval(() => { sec.textContent = ` ${Math.round((Date.now() - t0) / 1000)} s`; }, 1000);
+    ask_.disabled = true; out.replaceChildren(h('p', { class: 'hint' }, state, sec));
+    try {
+      const before = s.totalCost, r = await askKnown(s, q, mine.signal, x => { state.textContent = x; });
+      out.replaceChildren(h('div', { class: 'box' }, q && h('b', {}, r.found ? `Yes, through ${r.power}.` : WORD[r.knows]), r.found && h('p', {}, r.found), (!r.found || r.knows === 'partly') && h('p', {}, r.answer), !r.found && r.state === 'if' && h('p', {}, h('b', {}, `${r.power} could tell you. `), r.how), settings.showCosts && s.totalCost > before && h('p', { class: 'hint', style: 'margin:0' }, money(s.totalCost - before))));
+      list_(); e.select();
+    } catch (x) { if (!isAbort(x)) out.replaceChildren(h('p', { class: 'flag' }, `No answer. ${x.message}.`)); }
+    finally { clearInterval(tick); ctrl = null; ask_.disabled = false; if (s === story) renderTotal(); }
+  };
+  const ask_ = btn('Ask', go, 'primary');
+  e.addEventListener('keydown', x => { if (x.key === 'Enter' && !x.shiftKey && !x.isComposing) { x.preventDefault(); go(); } });
+  openDialog('Do I know that?', h('p', { class: 'hint' }, `Ask what ${u} knows. The story does not go on, and nobody in it notices. Leave it empty to hear what ${u} knows that matters right now.`), h('label', { class: 'f' }, h('span', {}, 'Your question'), e), h('div', { class: 'row' }, ask_), out, past);
+  $('#dlg').addEventListener('close', () => ctrl?.abort(), { once: true }); list_(); e.focus();
+}
 function showAside() {
   const s = story, away = s.characters.filter(c => !c.present), who = tickList(away.map(c => [c.id, c.name])), wish = h('textarea', { rows: 3, placeholder: 'e.g. What is Loki doing right now?' });
   const size = h('input', { type: 'range', min: 50, max: 1000, step: 50, value: settings.asideWords, 'aria-label': 'Length of the scene' }), label = h('b'), show = () => { const n = +size.value; label.textContent = `Length: about ${n} words, ${n < 100 ? 'a glimpse' : n < 200 ? 'like a normal reply' : n < 400 ? 'a full scene' : n < 700 ? 'a long scene' : 'almost a chapter'}`; }; size.addEventListener('input', show); show();
@@ -4907,6 +5078,15 @@ function field(label, obj, key, { rows, type = 'text', after, store: put = save,
   e.addEventListener('input', () => { obj[key] = e.value; put(); after?.(); });
   return h('label', { class: 'f' }, h('span', {}, label), e);
 }
+/* A setting with its "?". What is open stays open when the panel is drawn again. */
+const openHelp = new Set();
+function withHelp(id, name, text, e, cls = 'helpf') {
+  if (!text) return h('div', { class: cls }, e);
+  const p = h('p', { class: 'hint', id: 'help-' + id }, text); if (!settings.helpMarks) return h('div', { class: cls }, e, p);
+  p.hidden = !openHelp.has(id);
+  const q = btn('?', () => { p.hidden = !p.hidden; p.hidden ? openHelp.delete(id) : openHelp.add(id); q.setAttribute('aria-expanded', String(!p.hidden)); }, 'q', { 'aria-label': `What does this do: ${name}`, 'aria-expanded': String(!p.hidden), 'aria-controls': p.id });
+  return h('div', { class: cls }, h('div', { class: 'helped' }, e, q), p);
+}
 /* The name of a character. A changed name leaves the old one as an alias, so that earlier passages still fit. */
 function nameField(c, put, after) {
   let was = c.name; const e = field('Name', c, 'name', { after, store: put });
@@ -4940,8 +5120,8 @@ function stepCard([id, info], changed = renderPane) {
       const model = h('input', { list: 'models', value: c.model, spellcheck: 'false', autocapitalize: 'off' }); model.addEventListener('change', () => { settings.steps[id].model = model.value.trim() || DEFAULT_MODEL; model.value = settings.steps[id].model; upd(); });
       const temp = h('input', { type: 'number', min: 0, max: 2, step: 0.1, value: c.temperature }); temp.addEventListener('change', () => { settings.steps[id].temperature = num(temp.value, info.temperature, 0, 2); temp.value = settings.steps[id].temperature; upd(); });
       const eff = h('select', {}, EFFORTS.map(x => h('option', { value: x }, x))); eff.value = c.effort; eff.addEventListener('change', () => { settings.steps[id].effort = eff.value; upd(); });
-      const d = h('details', { class: 'card', open: openCards.has('step-' + id) }, h('summary', {}, info.label, price), h('div', {}, h('label', { class: 'f' }, h('span', {}, 'Model'), model),
-        h('div', { class: 'row' }, h('label', { class: 'f' }, h('span', {}, 'Temperature'), temp), h('label', { class: 'f' }, h('span', {}, 'Reasoning effort'), eff)),
+      const d = h('details', { class: 'card', open: openCards.has('step-' + id) }, h('summary', {}, info.label, price), h('div', {}, STEP_HELP[id] && h('p', { class: 'hint' }, STEP_HELP[id]), withHelp(`model-${id}`, 'Model', HELP.model, h('label', { class: 'f' }, h('span', {}, 'Model'), model)),
+        withHelp(`temp-${id}`, 'Temperature', HELP.temperature, h('label', { class: 'f' }, h('span', {}, 'Temperature'), temp)), withHelp(`effort-${id}`, 'Reasoning effort', HELP.effort, h('label', { class: 'f' }, h('span', {}, 'Reasoning effort'), eff)),
         !ON_TAP.includes(id) && btn('Use this model for all steps', () => { for (const [k, x] of Object.entries(settings.steps)) if (!ON_TAP.includes(k)) x.model = model.value.trim() || DEFAULT_MODEL; upd(); changed(); toast('All steps now use this model.'); })));
       d.addEventListener('toggle', () => d.open ? openCards.add('step-' + id) : openCards.delete('step-' + id)); note(); return d;
 }
@@ -4997,7 +5177,7 @@ function testStory() {
 }
 const testIdle = async () => { for (let i = 0; i < 1500 && (run || background.size); i++) await new Promise(z => setTimeout(z, 200)); };
 async function testSay(text, cheat) { $('#input').value = text; if (cheat) showCheat(true, cheat); const n = story.messages.length; await send(); await testIdle(); if (story.messages.length < n + 2) throw new Error('no reply'); }
-const BUILD = 24;      // goes up when prompts change, so that results can be compared
+const BUILD = 25;      // goes up when prompts change, so that results can be compared
 const TEST_STEPS = [
   ['relationships', async () => { await workOutBonds(); }],
   ['power', async () => { const p = readPower({ idea: 'Whenever I seal a deal with a handshake, I get a part of what the other person can do. Nobody else knows.' }); story.user.powers.push(p); await workOutPower(story, p, () => save(), () => {}, (x, bad) => { if (bad) throw new Error(x); }); if (!p.rules.trim() && !story.user.powers[0].rules.trim()) throw new Error('no rules'); }],
@@ -5283,21 +5463,21 @@ const PANES = {
   },
   settings() {
     const key = keyField(); key.id = 'keyInput';
-    const setNum = (label, k, step = 1) => { const e = h('input', { type: 'number', step, value: settings[k] }); e.addEventListener('change', () => { settings = normSettings({ ...settings, [k]: e.value }); e.value = settings[k]; saveSettings(); }); return h('label', { class: 'f' }, h('span', {}, label), e); };
+    const setNum = (label, k, step = 1) => { const e = h('input', { type: 'number', step, value: settings[k] }); e.addEventListener('change', () => { settings = normSettings({ ...settings, [k]: e.value }); e.value = settings[k]; saveSettings(); }); return withHelp(k, label, HELP[k], h('label', { class: 'f' }, h('span', {}, label), e)); };
     const fold = (id, title, small, ...kids) => { const d = h('details', { class: 'card', open: openCards.has('set-' + id) }, h('summary', {}, title, h('small', {}, small)), h('div', {}, kids)); d.addEventListener('toggle', () => d.open ? openCards.add('set-' + id) : openCards.delete('set-' + id)); return d; };
-    const setBool = k => { const e = h('input', { type: 'checkbox', checked: settings[k], 'data-key': k }); e.addEventListener('change', () => { settings[k] = e.checked; saveSettings(); if (!run) renderAll(); renderPane(); }); return h('div', { class: 'switch' }, h('label', { class: 'check' }, e, SWITCHES[k][2]), SWITCHES[k][3] && h('p', { class: 'hint' }, SWITCHES[k][3])); };
+    const setBool = k => { const e = h('input', { type: 'checkbox', checked: settings[k], 'data-key': k }); e.addEventListener('change', () => { settings[k] = e.checked; saveSettings(); if (!run) renderAll(); renderPane(); }); return withHelp(k, SWITCHES[k][2], SWITCHES[k][3], h('label', { class: 'check' }, e, SWITCHES[k][2]), 'switch'); };
     const group = (g, ...more) => { const l = Object.keys(SWITCHES).filter(k => SWITCHES[k][1] === g), off = l.filter(k => !settings[k]).length; return fold(g, g, off ? `${off} off` : 'all on', l.map(setBool), more); };
     const many = (keys, v, said) => { const old = { ...settings }; for (const k of keys) settings[k] = v(k); saveSettings(); renderAll(); renderPane(); toast(said, 'Undo', () => { for (const k of keys) settings[k] = old[k]; saveSettings(); renderAll(); renderPane(); }); };
     const theme = h('select', {}, [['auto', 'Like the device'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => h('option', { value: v }, l))); theme.value = settings.theme; theme.addEventListener('change', () => { settings.theme = theme.value; saveSettings(); applyTheme(); });
-    return [h('h3', {}, 'OpenRouter'), h('label', { class: 'f' }, h('span', {}, 'API key, stored only in this browser'), key),
+    return [h('h3', {}, 'OpenRouter'), withHelp('key', 'API key', HELP.key, h('label', { class: 'f' }, h('span', {}, 'API key, stored only in this browser'), key)),
       h('div', { class: 'row' }, btn('Show or hide', () => { key.type = key.type === 'password' ? 'text' : 'password'; }), btn('Remove key', () => { store.del(K.key); key.value = ''; })),
-      h('h3', {}, 'Style block of this story'), field('Goes to the narrator', story, 'style', { rows: 6 }), btn('Reset to default', () => { story.style = DEFAULT_STYLE; save(); renderPane(); }),
-      field('Your own rules. The narrator and the characters follow them, so no secrets here.', story, 'styleNotes', { rows: 2 }), field('Example of the right tone', story, 'styleExample', { rows: 2 }),
+      h('h3', {}, 'Style block of this story'), withHelp('style', 'Style block', HELP.style, field('Goes to the narrator', story, 'style', { rows: 6 })), btn('Reset to default', () => { story.style = DEFAULT_STYLE; save(); renderPane(); }),
+      withHelp('styleNotes', 'Your own rules', HELP.styleNotes, field('Your own rules. The narrator and the characters follow them, so no secrets here.', story, 'styleNotes', { rows: 2 })), withHelp('styleExample', 'Example of the right tone', HELP.styleExample, field('Example of the right tone', story, 'styleExample', { rows: 2 })),
       h('h3', {}, 'Steps'), Object.entries(STEP_INFO).map(x => stepCard(x)), h('datalist', { id: 'models' }, modelList.map(m => h('option', { value: m }))), btn('Load model names from OpenRouter', loadModels),
       h('h3', {}, 'Switches'), h('p', { class: 'hint' }, 'They apply to all stories.'),
-      h('div', { class: 'row', style: 'margin-bottom:12px' }, btn('Only the basics', () => many(EXTRAS, () => false, 'Everything that develops by itself is off.')), btn('Everything as at the start', () => many(Object.keys(SWITCHES), k => SWITCHES[k][0], 'All switches are back at their defaults.'))),
+      withHelp('basics', 'Only the basics, everything as at the start', HELP.basics, h('div', { class: 'row' }, btn('Only the basics', () => many(EXTRAS, () => false, 'Everything that develops by itself is off.')), btn('Everything as at the start', () => many(Object.keys(SWITCHES), k => SWITCHES[k][0], 'All switches are back at their defaults.')))),
       group('Characters', setNum('Review relationships after shared messages (0 = as often as the summary)', 'bondEvery'), setNum('Off-screen life after messages without the person', 'lifeEvery'), setNum('People with off-screen life per reply, at most', 'maxLife'), setNum('People who react to one message, at most', 'maxReact')),
-      group('World and plot', settings.foes && h('label', { class: 'f' }, h('span', {}, 'How hard opponents are'), (() => { const e = h('select', { 'data-key': 'foeLevel' }, Object.entries(FOE_LEVELS).map(([k, x]) => h('option', { value: k }, x[0]))); e.value = settings.foeLevel; e.addEventListener('change', () => { settings.foeLevel = e.value; saveSettings(); }); return e; })()), setNum('People in a new scene, at most', 'maxPresent')),
+      group('World and plot', settings.foes && withHelp('foeLevel', 'How hard opponents are', HELP.foeLevel, h('label', { class: 'f' }, h('span', {}, 'How hard opponents are'), (() => { const e = h('select', { 'data-key': 'foeLevel' }, Object.entries(FOE_LEVELS).map(([k, x]) => h('option', { value: k }, x[0]))); e.value = settings.foeLevel; e.addEventListener('change', () => { settings.foeLevel = e.value; saveSettings(); }); return e; })())), setNum('People in a new scene, at most', 'maxPresent')),
       group('Memory', setNum('Refresh summary after messages', 'summaryEvery'), setNum('Condense when more than this many new entries have piled up', 'memoryMax'), setNum('Recent messages in the prompt (about)', 'historySize'), setNum('Characters of documents per call, at most', 'docChars', 500)),
       group('Writing', setNum('Words per reply (a target, not a hard limit)', 'maxWords', 10)),
       settings.learnStyle && fold('taste', 'My taste', `${settings.taste.likes.length} liked, ${settings.taste.avoid.length} avoided`, tasteEditor()),
