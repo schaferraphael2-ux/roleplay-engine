@@ -62,7 +62,7 @@ main{flex:1;min-height:0;display:flex;position:relative}
 .vers{display:inline-flex;align-items:center;font-variant-numeric:tabular-nums}.vers button{min-width:44px;font-size:1.4rem;line-height:1}
 .msg.aside{border-left:3px solid var(--line);padding-left:14px}.msg.aside .body{font-style:italic}
 .worlds{text-align:center;color:var(--dim);font-size:.88rem;margin:26px 0 16px;display:flex;align-items:center;gap:12px}.worlds:before,.worlds:after{content:'';flex:1;border-top:1px solid var(--line)}
-.switch{margin-bottom:10px}.switch .hint{margin:0 0 0 32px}.ticks{margin-bottom:14px}.grow{flex:1;min-width:0;overflow-wrap:anywhere}.others .item .f{flex:1;margin:0}#opening{position:fixed;left:50%;top:30%;transform:translateX(-50%);z-index:20;max-width:min(90vw,460px);padding:16px 20px;border:1px solid;border-radius:10px}#testBar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap;padding:12px 16px;background:var(--warn-bg);color:var(--warn);border-top:1px solid var(--warn)}#betaTag{font-size:.8rem;color:var(--warn);background:var(--warn-bg);border-radius:8px;padding:3px 9px;white-space:nowrap}
+.switch{margin-bottom:10px}.switch .hint{margin:0 0 0 32px}.helped{display:flex;gap:6px;align-items:flex-end}.helped>:first-child{flex:1;min-width:0}.switch .helped{align-items:flex-start}#pane button.q,dialog button.q,button.q{flex:none;width:44px;padding:0;font-weight:600;color:var(--dim)}button.q[aria-expanded=true]{color:var(--accent);border-color:var(--accent)}.helpf{margin-bottom:12px}.helpf .f{margin:0}.helpf .hint{margin:6px 0 0}.ticks{margin-bottom:14px}.grow{flex:1;min-width:0;overflow-wrap:anywhere}.others .item .f{flex:1;margin:0}#opening{position:fixed;left:50%;top:30%;transform:translateX(-50%);z-index:20;max-width:min(90vw,460px);padding:16px 20px;border:1px solid;border-radius:10px}#testBar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap;padding:12px 16px;background:var(--warn-bg);color:var(--warn);border-top:1px solid var(--warn)}#betaTag{font-size:.8rem;color:var(--warn);background:var(--warn-bg);border-radius:8px;padding:3px 9px;white-space:nowrap}
 .acts .fixed{color:var(--accent);font-weight:600}
 .flag{font-size:.88rem;color:var(--warn);background:var(--warn-bg);border-radius:8px;padding:6px 12px;margin-top:6px}
 .sugs{border:1px solid var(--line);background:var(--surface);border-radius:10px;margin-top:8px;padding:4px 6px 6px 14px}
@@ -305,14 +305,14 @@ const SWITCHES = {
   wishChances:  [true, 'World and plot', 'Regular chances that fit my wish', 'About every third planned event is a chance that fits what you wrote under "Where should the story go?", or one of your powers.'],
   asideCounts:  [true, 'World and plot', 'Meanwhile scenes have consequences', 'In every scene without you something is decided, and you learn something your character does not know. Soon afterwards the director lets the consequence reach you. Needs the director for the second part.'],
   directorLater: [true, 'World and plot', 'Do not wait for a slow director', 'If the director is still thinking when everybody else is done, the reply comes without it. Its event then comes with the next reply.'],
-  bigEvents:    [true, 'World and plot', 'Every third event of the director is a big one', ''],
+  bigEvents:    [true, 'World and plot', 'Every third event of the director is a big one', 'It clearly changes the situation. The two events in between are smaller. Only matters while the director is on.'],
   fixDates:     [true, 'World and plot', 'Correct weekdays and never let the date run backwards', 'Turn it off for time travel or a calendar of your own.'],
   useArchivist: [true, 'Memory', 'Archivist', 'Off: nothing new is recorded after a reply, also no deals.'],
-  saveFacts:    [true, 'Memory', 'Record facts', ''],
-  saveKnowledge:[true, 'Memory', 'Record what characters learn', ''],
+  saveFacts:    [true, 'Memory', 'Record facts', 'What is now true in the story, for example that a door is locked. The checker compares every reply with the facts.'],
+  saveKnowledge:[true, 'Memory', 'Record what characters learn', 'Everybody remembers only what they saw or heard themselves. Off: they lose what is older than the recent messages.'],
   updateOld:    [true, 'Memory', 'Update entries that are over', 'When the crate has been sold, "has to sell the crate" becomes "has sold the crate", for everyone who saw it. With Undo.'],
-  saveScene:    [true, 'Memory', 'Record scene changes that happen in a reply', ''],
-  suggestPeople:[true, 'Memory', 'Suggest new characters who appear in a reply', ''],
+  saveScene:    [true, 'Memory', 'Record scene changes that happen in a reply', 'If a reply ends in another place, at another time or with other people, the scene at the top follows. Off: you correct it yourself when that happens.'],
+  suggestPeople:[true, 'Memory', 'Suggest new characters who appear in a reply', 'Whoever turns up in a reply can become a real character with a card and a memory. Off: they stay extras that nobody keeps track of.'],
   autoPeople:   [true, 'Memory', 'Add new people without asking', 'Whoever acts in a reply joins the story at once, with a card, at most two per reply. Each new card costs a fraction of a cent. With Undo. Off: you accept each one.'],
   knowPeople:   [true, 'Memory', 'Recognise people and learn their real names', 'When the "man in the tracksuit" turns out to be Victor Ruiz, he is renamed and keeps everything else. Nicknames are remembered too. With Undo.'],
   condense:     [true, 'Memory', 'Condense old memories', 'When a character or the fact list has collected a lot, the oldest entries are merged into a few. With Undo. What you pinned or wrote yourself stays.'],
@@ -321,26 +321,27 @@ const SWITCHES = {
   useChecker:   [true, 'Writing', 'Checker', 'Off: faster and cheaper, but mistakes stay in.'],
   freshWords:   [true, 'Writing', 'Watch for worn-out phrases and repeated questions', 'Pet phrases and gestures from the last replies are left out for a while. The program finds them itself, without an extra call.'],
   keepForm:     [true, 'Writing', 'Keep the tense and how you are addressed', 'The program looks at the passages so far. So the story does not jump from "takes" to "took", or from your name to "you". What you write under style wins.'],
-  trimLong:     [true, 'Writing', 'Let the checker shorten long replies', ''],
-  stockPhrases: [true, 'Writing', 'Let the checker remove stock phrases', ''],
-  fixDashes:    [true, 'Writing', 'Replace em dashes automatically', ''],
+  trimLong:     [true, 'Writing', 'Let the checker shorten long replies', 'Only when a reply is clearly longer than your target. It removes repetition and filler, not what happens. Needs the checker.'],
+  stockPhrases: [true, 'Writing', 'Let the checker remove stock phrases', 'Expressions that AI texts use all the time are worded differently. Needs the checker.'],
+  fixDashes:    [true, 'Writing', 'Replace em dashes automatically', 'The long dash that AI texts love becomes ordinary punctuation.'],
   learnStyle:   [true, 'Writing', 'Learn my taste', 'Like and Dislike under each reply. The narrator follows them in all stories.'],
   learnAuto:    [true, 'Writing', 'Sum up my taste by itself', 'After every five new likes or dislikes, with one small call.'],
-  interludes:   [true, 'Buttons and display', 'Meanwhile: scenes without you', ''],
+  interludes:   [true, 'Buttons and display', 'Meanwhile: scenes without you', 'A button next to the people above the text box. It shows what happens elsewhere, and your character knows nothing of it.'],
   freshStory:   [true, 'Buttons and display', 'Continue in a fresh story', 'In the story menu. A strong model writes clean records and the story goes on in a new copy. Costs something only when you tap it.'],
   storyCheck:   [true, 'Buttons and display', 'Check: let a strong model look for mistakes', 'Costs something only when you tap it. You choose how many messages it reads.'],
-  branches:     [true, 'Buttons and display', 'What if: copy the story from any message', ''],
+  branches:     [true, 'Buttons and display', 'What if: copy the story from any message', 'A button under every message. You try something else in a copy, and the original story stays as it is.'],
   crossover:    [true, 'Buttons and display', 'Travel to another universe', 'In the story menu.'],
-  keepVersions: [true, 'Buttons and display', 'Keep several versions of the latest reply', ''],
+  keepVersions: [true, 'Buttons and display', 'Keep several versions of the latest reply', 'When you have a reply written again, the old one stays, and you can go back and forth between them.'],
   showBonds:    [true, 'Buttons and display', 'Show relationship changes in the chat', 'Off: they still happen, and you find them under Characters.'],
-  showWitness:  [true, 'Buttons and display', 'Show who perceived a message', ''],
-  showCosts:    [true, 'Buttons and display', 'Show costs', ''],
-  costWarning:  [true, 'Buttons and display', 'Warn me about unusually expensive replies', ''],
-  showProgress: [true, 'Buttons and display', 'Show the steps while a reply is written', ''],
+  showWitness:  [true, 'Buttons and display', 'Show who perceived a message', 'Stands above each message. Only these people can know about it later.'],
+  showCosts:    [true, 'Buttons and display', 'Show costs', 'Under each reply and in total at the top. Tap the amount under a reply to see what each step cost.'],
+  costWarning:  [true, 'Buttons and display', 'Warn me about unusually expensive replies', 'When a reply costs more than three times as much as usual. Tiny amounts are ignored.'],
+  showProgress: [true, 'Buttons and display', 'Show the steps while a reply is written', 'The line above the text box that says who is working right now. Off: you only see the finished reply.'],
+  helpMarks:    [true, 'Buttons and display', 'A "?" next to the settings', 'Tap it, and a short explanation opens below. Tap again to close it. Off: all explanations stand there all the time.'],
   enterSends:   [true, 'Buttons and display', 'Enter sends the message (with a keyboard)', 'Off: Ctrl and Enter sends, Enter makes a new line.'],
-  showFirst:    [true, 'Speed', 'Show the reply first and check it while I read', ''],
-  fairFast:     [true, 'Speed', 'Prefer fast providers at the normal price', ''],
-  slimChecker:  [true, 'Speed', 'Checker reads only the knowledge of people involved', ''],
+  showFirst:    [true, 'Speed', 'Show the reply first and check it while I read', 'You can start reading sooner, but a sentence may still change. Off: the reply appears once it has been checked. Needs the checker.'],
+  fairFast:     [true, 'Speed', 'Prefer fast providers at the normal price', 'Asks OpenRouter for the fastest provider that costs about the normal price and does not use a heavily compressed model. Off: OpenRouter chooses by itself.'],
+  slimChecker:  [true, 'Speed', 'Checker reads only the knowledge of people involved', 'Only of those who are here or are mentioned. Off: it reads what everybody knows, which is slower and costs more.'],
   jsonMode:     [true, 'Technical', 'Ask for JSON mode', 'Turn it off if a model rejects it.'],
 };
 /* For "Only the basics": extras that cost calls or change the story by themselves. */
@@ -349,6 +350,45 @@ const FOE_LEVELS = {
   gentle: ['Gentle', 'Opponents stay a step behind ${u}. They become more interesting rather than more dangerous.'],
   balanced: ['Balanced', 'A main opponent stays close to ${u} and is sometimes a little ahead. Smaller ones stay behind.'],
   tough: ['Tough', 'A main opponent is often a little ahead of ${u}, who then needs a good idea, help or luck. Smaller ones can be dangerous together.'],
+};
+/* Explanations for the settings that are not switches: numbers, choices, texts and steps. Same place to look, same plain words. */
+const HELP = {
+  bondEvery: 'How many messages somebody has to live through before the program looks again at how they feel about you and the others. A small number: relationships move sooner, and it costs more.',
+  lifeEvery: 'Somebody who has been away for this many messages has done something of their own in the meantime. It also happens when you skip time or a new day begins.',
+  maxLife: 'Each of them is one small call. More people: the world feels busier, and it costs more.',
+  maxReact: 'Each of them thinks for themselves, which is one call per person. People you speak to directly always answer, even if that makes it more.',
+  foeLevel: 'Gentle: they stay a step behind you. Balanced: a main opponent keeps up and is sometimes a little ahead. Tough: a main opponent is often ahead, and you need a good idea, help or luck.',
+  maxPresent: 'So that you do not walk into a crowd where everybody wants something from you.',
+  summaryEvery: 'Older messages are not sent any more, the summary stands in for them. A small number: it is more up to date, and it costs a little more.',
+  memoryMax: 'Counts for each character and for the facts. After that the oldest entries are merged into a few. The newest ones always stay as they are.',
+  historySize: 'So many of the latest messages are sent word for word. More: the story remembers exact words for longer, but every reply costs more.',
+  docChars: 'How much of the documents you added under Facts may be sent at once. Only passages that fit the moment are picked.',
+  maxWords: 'The narrator aims for this. A busy scene may be longer, a quiet one shorter.',
+  timeoutSec: 'After this time a step that does not answer is given up. Leave it unless you often see errors about time.',
+  maxTokens: 'A token is about three quarters of a word. The limit stops a model that thinks without end. Leave it unless answers are cut off.',
+  model: 'Which AI does this job. A stronger one writes or thinks better and costs more.',
+  temperature: 'How daring the AI is. 0: it always takes the safest answer. Around 0.8: livelier and less predictable. Above 1 it can get confused. Claude models ignore it while they think.',
+  effort: 'How long the AI thinks before it answers. More: better on tricky things, but slower and more expensive.',
+  style: 'How the story is told: tone, kind of sentences, what to avoid. Counts for this story only.',
+  styleNotes: 'Your wishes in your own words, for example "Do not always contradict me". Counts for this story only.',
+  styleExample: 'A few sentences that sound the way you like it. The narrator copies the sound, not the content.',
+  key: 'Your access to OpenRouter, where the AI calls are paid. It never goes into exports, reports or the cloud.',
+  basics: '"Only the basics" switches off what develops by itself, such as relationships, goals and new people. "Everything as at the start" puts every switch back. Both have Undo.',
+};
+/* What each step does, shown when its card is opened. */
+const STEP_HELP = {
+  scene: 'Runs first. Works out from your message where you are, what time it is and who is there.',
+  characters: 'Everybody who reacts decides for themselves what they do and say, knowing only what they can know.',
+  director: 'Keeps the big story in mind and plans an event now and then. Each story has its own switch for it.',
+  narrator: 'Writes the text you read. A strong model is most noticeable here.',
+  checker: 'Reads the finished reply and corrects mistakes, for example somebody who knows too much.',
+  archivist: 'Notes after each reply what is new: facts, and who learned what.',
+  summary: 'Sums up older messages from time to time, so that they are not forgotten.',
+  bonds: 'Looks from time to time at how people feel about you and each other, and whether their goals still fit.',
+  life: 'Decides what people did while they were away.',
+  setup: 'Helps you when you create a story or a character.',
+  review: 'The Check button: a strong model reads the story and looks for mistakes.',
+  fresh: 'Writes clean records when you continue in a fresh story.',
 };
 const EXTRAS = ['growBonds', 'npcBonds', 'growGoals', 'offscreen', 'foes', 'learnVoice', 'learnAuto', 'bigEvents', 'suggestPeople', 'autoPeople'];
 
@@ -4907,6 +4947,15 @@ function field(label, obj, key, { rows, type = 'text', after, store: put = save,
   e.addEventListener('input', () => { obj[key] = e.value; put(); after?.(); });
   return h('label', { class: 'f' }, h('span', {}, label), e);
 }
+/* A setting with its "?". What is open stays open when the panel is drawn again. */
+const openHelp = new Set();
+function withHelp(id, name, text, e, cls = 'helpf') {
+  if (!text) return h('div', { class: cls }, e);
+  const p = h('p', { class: 'hint', id: 'help-' + id }, text); if (!settings.helpMarks) return h('div', { class: cls }, e, p);
+  p.hidden = !openHelp.has(id);
+  const q = btn('?', () => { p.hidden = !p.hidden; p.hidden ? openHelp.delete(id) : openHelp.add(id); q.setAttribute('aria-expanded', String(!p.hidden)); }, 'q', { 'aria-label': `What does this do: ${name}`, 'aria-expanded': String(!p.hidden), 'aria-controls': p.id });
+  return h('div', { class: cls }, h('div', { class: 'helped' }, e, q), p);
+}
 /* The name of a character. A changed name leaves the old one as an alias, so that earlier passages still fit. */
 function nameField(c, put, after) {
   let was = c.name; const e = field('Name', c, 'name', { after, store: put });
@@ -4940,8 +4989,8 @@ function stepCard([id, info], changed = renderPane) {
       const model = h('input', { list: 'models', value: c.model, spellcheck: 'false', autocapitalize: 'off' }); model.addEventListener('change', () => { settings.steps[id].model = model.value.trim() || DEFAULT_MODEL; model.value = settings.steps[id].model; upd(); });
       const temp = h('input', { type: 'number', min: 0, max: 2, step: 0.1, value: c.temperature }); temp.addEventListener('change', () => { settings.steps[id].temperature = num(temp.value, info.temperature, 0, 2); temp.value = settings.steps[id].temperature; upd(); });
       const eff = h('select', {}, EFFORTS.map(x => h('option', { value: x }, x))); eff.value = c.effort; eff.addEventListener('change', () => { settings.steps[id].effort = eff.value; upd(); });
-      const d = h('details', { class: 'card', open: openCards.has('step-' + id) }, h('summary', {}, info.label, price), h('div', {}, h('label', { class: 'f' }, h('span', {}, 'Model'), model),
-        h('div', { class: 'row' }, h('label', { class: 'f' }, h('span', {}, 'Temperature'), temp), h('label', { class: 'f' }, h('span', {}, 'Reasoning effort'), eff)),
+      const d = h('details', { class: 'card', open: openCards.has('step-' + id) }, h('summary', {}, info.label, price), h('div', {}, STEP_HELP[id] && h('p', { class: 'hint' }, STEP_HELP[id]), withHelp(`model-${id}`, 'Model', HELP.model, h('label', { class: 'f' }, h('span', {}, 'Model'), model)),
+        withHelp(`temp-${id}`, 'Temperature', HELP.temperature, h('label', { class: 'f' }, h('span', {}, 'Temperature'), temp)), withHelp(`effort-${id}`, 'Reasoning effort', HELP.effort, h('label', { class: 'f' }, h('span', {}, 'Reasoning effort'), eff)),
         !ON_TAP.includes(id) && btn('Use this model for all steps', () => { for (const [k, x] of Object.entries(settings.steps)) if (!ON_TAP.includes(k)) x.model = model.value.trim() || DEFAULT_MODEL; upd(); changed(); toast('All steps now use this model.'); })));
       d.addEventListener('toggle', () => d.open ? openCards.add('step-' + id) : openCards.delete('step-' + id)); note(); return d;
 }
@@ -5283,21 +5332,21 @@ const PANES = {
   },
   settings() {
     const key = keyField(); key.id = 'keyInput';
-    const setNum = (label, k, step = 1) => { const e = h('input', { type: 'number', step, value: settings[k] }); e.addEventListener('change', () => { settings = normSettings({ ...settings, [k]: e.value }); e.value = settings[k]; saveSettings(); }); return h('label', { class: 'f' }, h('span', {}, label), e); };
+    const setNum = (label, k, step = 1) => { const e = h('input', { type: 'number', step, value: settings[k] }); e.addEventListener('change', () => { settings = normSettings({ ...settings, [k]: e.value }); e.value = settings[k]; saveSettings(); }); return withHelp(k, label, HELP[k], h('label', { class: 'f' }, h('span', {}, label), e)); };
     const fold = (id, title, small, ...kids) => { const d = h('details', { class: 'card', open: openCards.has('set-' + id) }, h('summary', {}, title, h('small', {}, small)), h('div', {}, kids)); d.addEventListener('toggle', () => d.open ? openCards.add('set-' + id) : openCards.delete('set-' + id)); return d; };
-    const setBool = k => { const e = h('input', { type: 'checkbox', checked: settings[k], 'data-key': k }); e.addEventListener('change', () => { settings[k] = e.checked; saveSettings(); if (!run) renderAll(); renderPane(); }); return h('div', { class: 'switch' }, h('label', { class: 'check' }, e, SWITCHES[k][2]), SWITCHES[k][3] && h('p', { class: 'hint' }, SWITCHES[k][3])); };
+    const setBool = k => { const e = h('input', { type: 'checkbox', checked: settings[k], 'data-key': k }); e.addEventListener('change', () => { settings[k] = e.checked; saveSettings(); if (!run) renderAll(); renderPane(); }); return withHelp(k, SWITCHES[k][2], SWITCHES[k][3], h('label', { class: 'check' }, e, SWITCHES[k][2]), 'switch'); };
     const group = (g, ...more) => { const l = Object.keys(SWITCHES).filter(k => SWITCHES[k][1] === g), off = l.filter(k => !settings[k]).length; return fold(g, g, off ? `${off} off` : 'all on', l.map(setBool), more); };
     const many = (keys, v, said) => { const old = { ...settings }; for (const k of keys) settings[k] = v(k); saveSettings(); renderAll(); renderPane(); toast(said, 'Undo', () => { for (const k of keys) settings[k] = old[k]; saveSettings(); renderAll(); renderPane(); }); };
     const theme = h('select', {}, [['auto', 'Like the device'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => h('option', { value: v }, l))); theme.value = settings.theme; theme.addEventListener('change', () => { settings.theme = theme.value; saveSettings(); applyTheme(); });
-    return [h('h3', {}, 'OpenRouter'), h('label', { class: 'f' }, h('span', {}, 'API key, stored only in this browser'), key),
+    return [h('h3', {}, 'OpenRouter'), withHelp('key', 'API key', HELP.key, h('label', { class: 'f' }, h('span', {}, 'API key, stored only in this browser'), key)),
       h('div', { class: 'row' }, btn('Show or hide', () => { key.type = key.type === 'password' ? 'text' : 'password'; }), btn('Remove key', () => { store.del(K.key); key.value = ''; })),
-      h('h3', {}, 'Style block of this story'), field('Goes to the narrator', story, 'style', { rows: 6 }), btn('Reset to default', () => { story.style = DEFAULT_STYLE; save(); renderPane(); }),
-      field('Your own rules. The narrator and the characters follow them, so no secrets here.', story, 'styleNotes', { rows: 2 }), field('Example of the right tone', story, 'styleExample', { rows: 2 }),
+      h('h3', {}, 'Style block of this story'), withHelp('style', 'Style block', HELP.style, field('Goes to the narrator', story, 'style', { rows: 6 })), btn('Reset to default', () => { story.style = DEFAULT_STYLE; save(); renderPane(); }),
+      withHelp('styleNotes', 'Your own rules', HELP.styleNotes, field('Your own rules. The narrator and the characters follow them, so no secrets here.', story, 'styleNotes', { rows: 2 })), withHelp('styleExample', 'Example of the right tone', HELP.styleExample, field('Example of the right tone', story, 'styleExample', { rows: 2 })),
       h('h3', {}, 'Steps'), Object.entries(STEP_INFO).map(x => stepCard(x)), h('datalist', { id: 'models' }, modelList.map(m => h('option', { value: m }))), btn('Load model names from OpenRouter', loadModels),
       h('h3', {}, 'Switches'), h('p', { class: 'hint' }, 'They apply to all stories.'),
-      h('div', { class: 'row', style: 'margin-bottom:12px' }, btn('Only the basics', () => many(EXTRAS, () => false, 'Everything that develops by itself is off.')), btn('Everything as at the start', () => many(Object.keys(SWITCHES), k => SWITCHES[k][0], 'All switches are back at their defaults.'))),
+      withHelp('basics', 'Only the basics, everything as at the start', HELP.basics, h('div', { class: 'row' }, btn('Only the basics', () => many(EXTRAS, () => false, 'Everything that develops by itself is off.')), btn('Everything as at the start', () => many(Object.keys(SWITCHES), k => SWITCHES[k][0], 'All switches are back at their defaults.')))),
       group('Characters', setNum('Review relationships after shared messages (0 = as often as the summary)', 'bondEvery'), setNum('Off-screen life after messages without the person', 'lifeEvery'), setNum('People with off-screen life per reply, at most', 'maxLife'), setNum('People who react to one message, at most', 'maxReact')),
-      group('World and plot', settings.foes && h('label', { class: 'f' }, h('span', {}, 'How hard opponents are'), (() => { const e = h('select', { 'data-key': 'foeLevel' }, Object.entries(FOE_LEVELS).map(([k, x]) => h('option', { value: k }, x[0]))); e.value = settings.foeLevel; e.addEventListener('change', () => { settings.foeLevel = e.value; saveSettings(); }); return e; })()), setNum('People in a new scene, at most', 'maxPresent')),
+      group('World and plot', settings.foes && withHelp('foeLevel', 'How hard opponents are', HELP.foeLevel, h('label', { class: 'f' }, h('span', {}, 'How hard opponents are'), (() => { const e = h('select', { 'data-key': 'foeLevel' }, Object.entries(FOE_LEVELS).map(([k, x]) => h('option', { value: k }, x[0]))); e.value = settings.foeLevel; e.addEventListener('change', () => { settings.foeLevel = e.value; saveSettings(); }); return e; })())), setNum('People in a new scene, at most', 'maxPresent')),
       group('Memory', setNum('Refresh summary after messages', 'summaryEvery'), setNum('Condense when more than this many new entries have piled up', 'memoryMax'), setNum('Recent messages in the prompt (about)', 'historySize'), setNum('Characters of documents per call, at most', 'docChars', 500)),
       group('Writing', setNum('Words per reply (a target, not a hard limit)', 'maxWords', 10)),
       settings.learnStyle && fold('taste', 'My taste', `${settings.taste.likes.length} liked, ${settings.taste.avoid.length} avoided`, tasteEditor()),
